@@ -140,7 +140,26 @@ def wake_address(host, interfaces):
     return None
 
 
-def handler(root, secret, planner=None, wake_mac=None):
+def tailscale_ip():
+    output = subprocess.check_output(
+        ["/Applications/Tailscale.app/Contents/MacOS/Tailscale", "ip", "-4"],
+        text=True, timeout=4, env={**os.environ, "TAILSCALE_BE_CLI": "1"}).strip()
+    if ipaddress.IPv4Address(output) not in ipaddress.IPv4Network("100.64.0.0/10"):
+        raise ValueError("No Tailscale IPv4 address.")
+    return output
+
+
+def power_status():
+    try:
+        info = subprocess.check_output(["/usr/bin/pmset", "-g", "batt"], text=True, timeout=2)
+        percent = re.search(r"(\d+)%", info)
+        return {"power": "Plugged in" if "AC Power" in info else "On battery",
+                "battery": int(percent[1]) if percent else None}
+    except (OSError, subprocess.SubprocessError):
+        return {}
+
+
+def handler(root, secret, planner=None, wake_mac=None, away=False):
     class SyncHandler(BaseHTTPRequestHandler):
         def setup(self):
             super().setup()
@@ -184,6 +203,9 @@ def handler(root, secret, planner=None, wake_mac=None):
                     return
                 snapshot = combined(read(root / "android.json", EMPTY), read(root / "mac.json", EMPTY))
                 snapshot["desktopJobs"] = planner is not None
+                snapshot["away"] = away
+                if away:
+                    snapshot.update(power_status())
                 if wake_mac:
                     snapshot["wakeMac"] = wake_mac
                 self.reply(200, snapshot)
@@ -191,7 +213,7 @@ def handler(root, secret, planner=None, wake_mac=None):
                 self.send_error(503)
 
         def do_POST(self):
-            if not self.allowed("/sync", "/plan-jobs"):
+            if not self.allowed("/sync", "/plan-jobs", "/navigate"):
                 return
             try:
                 size = int(self.headers.get("Content-Length", "0"))
@@ -199,6 +221,20 @@ def handler(root, secret, planner=None, wake_mac=None):
                     self.send_error(413)
                     return
                 data = json.loads(self.rfile.read(size))
+                if self.path == "/navigate":
+                    if not away or not planner or not isinstance(data, dict):
+                        self.send_error(403)
+                        return
+                    action, sent = data.get("action"), data.get("sent")
+                    if action not in ("scroll up", "scroll down", "next tab", "previous tab") or type(sent) is not int or abs(time.time() * 1000 - sent) > 12000:
+                        self.send_error(400)
+                        return
+                    try:
+                        command = subprocess.run([planner, "--away-navigation", action, str(sent)], timeout=4)
+                        self.reply(200, {**EMPTY, "sent": command.returncode == 0})
+                    except subprocess.TimeoutExpired:
+                        self.send_error(504)
+                    return
                 if self.path == "/plan-jobs":
                     if not planner:
                         self.send_error(503)
@@ -209,6 +245,9 @@ def handler(root, secret, planner=None, wake_mac=None):
                 plan = phone_plan(data)
                 mac = read(root / "mac.json", EMPTY)
                 result = combined(plan, mac)
+                if away:
+                    result["completedJobs"] = [job["id"] for job in read(root / "phone-jobs.json", [])
+                                               if "result" in job]
                 if wake_mac:
                     result["wakeMac"] = wake_mac
                 write(root / "android.json", plan)
@@ -219,9 +258,12 @@ def handler(root, secret, planner=None, wake_mac=None):
     return SyncHandler
 
 
-def serve(root, host, port, planner=None):
+def serve(root, host, port, planner=None, away=False):
     address = ipaddress.IPv4Address(host)
-    if not any(address in ipaddress.IPv4Network(network) for network in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")):
+    if away:
+        if host != tailscale_ip():
+            raise ValueError("Use the active Tailscale interface.")
+    elif not any(address in ipaddress.IPv4Network(network) for network in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")):
         raise ValueError("Jeevan requires a private network address.")
     os.umask(0o077)
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -251,7 +293,7 @@ def serve(root, host, port, planner=None):
         wake_mac = wake_address(host, interfaces)
     except (OSError, subprocess.SubprocessError):
         wake_mac = None
-    with PrivateServer((host, port), handler(root, token, planner, wake_mac)) as server:
+    with PrivateServer((host, port), handler(root, token, planner, None if away else wake_mac, away)) as server:
         server.timeout = 2
         # Wrap after accept so connections without a TLS handshake cannot block the listening socket.
         accept = server.get_request
@@ -268,7 +310,12 @@ def serve(root, host, port, planner=None):
         server.get_request = tls_request
         actual_port = server.server_port
         write(root / "pairing.json", {"code": f"jeevan1|{host}|{actual_port}|{fingerprint}|{token}"})
+        check_route = time.monotonic() + 30
         while os.getppid() == parent:
+            if away and time.monotonic() >= check_route:
+                if tailscale_ip() != host:
+                    return
+                check_route = time.monotonic() + 30
             server.handle_request()
             try:
                 run_due_plan_report(root, planner)
@@ -289,5 +336,6 @@ if __name__ == "__main__":
     cli.add_argument("--host")
     cli.add_argument("--port", type=int, default=8874)
     cli.add_argument("--planner")
+    cli.add_argument("--away", action="store_true")
     args = cli.parse_args()
-    serve(args.root, args.host or private_ip(), args.port, args.planner)
+    serve(args.root, tailscale_ip() if args.away else (args.host or private_ip()), args.port, args.planner, args.away)

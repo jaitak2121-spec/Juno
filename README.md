@@ -132,11 +132,23 @@ The ZIP is locally signed and has no Apple Developer ID notarization. If macOS b
 3. On Android, open **Desk settings → Remote laptop**, enter the Mac’s Tailscale IPv4 address or full `.ts.net` name, then tap **Control Mac**. Sign in to the Mac in AVNC if prompted. Jeevan stores the address on your phone and AVNC handles authentication.
 4. Leave the Mac on, awake, and online. Disable Wi-Fi on your phone, confirm Tailscale is connected over mobile data, then open Finder from AVNC to test screen and input control.
 
+## Away Mode over mobile data
+
+1. Leave the Mac plugged in with its lid open. Connect Tailscale on both devices. In the Mac menu bar click the Jeevan waveform → **Away Mode** → **Turn on Away Mode**. Optionally select **Start Jeevan at login**. Wait for **ready** and note the IPv4 address.
+2. On a paired phone open **Desk settings → Remote laptop**, enter that 100.x address and tap **Use Away Mode / check Mac**. The existing certificate pin and token verify the host. If unpaired, use Private account sync first. The Mac listens only on the Tailscale address while Away Mode is on.
+3. Turn off phone Wi-Fi. Use **Send a Mac job** for a plan brief or to open Calculator, Calendar, Notes or Reminders. Use **View Mac jobs** to read results. **Control Mac** uses AVNC and requires Screen Sharing separately.
+4. If delivery is unconfirmed you can allow one hour of retries. Keep the phone app open for retries and completion notices. Cancel retries under Remote laptop. Already delivered jobs remain on the Mac.
+5. Turn off Away Mode from the same Mac menu to restore the previous LAN sync and idle preferences. Choose **Return to original pairing** on Android. If you first paired over Tailscale, pair again with the LAN code for LAN use.
+
+In **Talk to Jeevan**, say “Scroll down on my Mac”, “Scroll up on my Mac”, “Next tab on my Mac”, “Previous tab on my Mac” or “Open Calculator on my Mac”. Away Mode sends these directly without another confirmation. Scrolling and tab changes require Accessibility for Desk Assistant. They target the active app, expire after 12 seconds and are never queued. Tab switching supports Safari, Chrome, Edge and Firefox. App launches use the normal job queue.
+
+The display can turn off. Quitting Jeevan, manually sleeping, closing the lid or losing connectivity can interrupt access. Keep Tailscale connected. The sync host retries after failures. Do not forward router ports.
+
 ## Private account sync
 
 On Mac, open **Connect phone → Private account sync → Start private sync**. On Android, open **Desk settings → Connect phone / laptop → Private account sync** and paste the Mac's pairing code. The code is an account credential. Keep it private.
 
-Both devices use the same private Wi-Fi or LAN. Leave Jeevan open on the Mac. Android checks for changes while its app is open, including when you reopen it. The account syncs work lists, opportunities, goals, focus blocks, targets and completed sessions. Mood check-ins, notes, voice profiles and API keys remain outside account sync. There is no model API in this connection. The Mac runs the host using Python 3 and the system OpenSSL. If the Mac's LAN address changes, restart private sync and pair with its new code.
+Outside Away Mode, both devices use the same private Wi-Fi or LAN. Leave Jeevan open on the Mac. Android checks for changes while its app is open, including when you reopen it. The account syncs work lists, opportunities, goals, focus blocks, targets and completed sessions. Mood check-ins, notes, voice profiles and API keys remain outside account sync. There is no model API in this connection. The Mac runs the host using Python 3 and the system OpenSSL. If the Mac's LAN address changes, restart private sync and pair with its new code.
 
 On a paired Android phone, open **Private account sync → Ask Mac to prepare my plan**, or tell the phone assistant **“Ask my Mac to prepare my plan.”** The Mac can prepare a brief from the latest synced workload while you’re away from its keyboard. Keep the Mac awake with Jeevan Desk and private sync running. The phone needs private network access to the paired Mac.
 

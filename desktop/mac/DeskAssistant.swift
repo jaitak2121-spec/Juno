@@ -1,4 +1,5 @@
 import AppKit
+import ServiceManagement
 import ApplicationServices
 import AVFoundation
 import EventKit
@@ -190,7 +191,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = NSImage(systemSymbolName: "waveform.circle", accessibilityDescription: "Jeevan")
         let menu = NSMenu()
-        for (title, action) in [("Open Jeevan", #selector(openFromMenu)), ("Start listening", #selector(listenFromMenu)), ("Sleep Jeevan", #selector(sleepFromMenu))] {
+        for (title, action) in [("Open Jeevan", #selector(openFromMenu)), ("Away Mode…", #selector(showAwayMode)), ("Start listening", #selector(listenFromMenu)), ("Sleep Jeevan", #selector(sleepFromMenu))] {
             let row = NSMenuItem(title: title, action: action, keyEquivalent: "")
             row.target = self
             menu.addItem(row)
@@ -204,7 +205,8 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         screenPlanHotKey = ScreenPlanHotKey { [weak self] in self?.captureScreenPlan() }
         quickControlsHotKey = ScreenPlanHotKey(quickControls: true) { [weak self] in self?.showQuickControls() }
         checkForUpdate()
-        if settings.bool(forKey: "privateSyncEnabled") { try? startPrivateSync() }
+        if settings.bool(forKey: "privateSyncEnabled") || awayEnabled { try? startPrivateSync() }
+        monitorAway()
         refreshDashboard()
         updateJobs()
         updateAvailability()
@@ -996,7 +998,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
     }
 
     private func updateAvailability() {
-        if settings.bool(forKey: "keepMacAvailable") {
+        if awayEnabled || settings.bool(forKey: "keepMacAvailable") {
             if availabilityActivity == nil {
                 availabilityActivity = ProcessInfo.processInfo.beginActivity(options: [.idleSystemSleepDisabled],
                                                                              reason: "Keep Jeevan Desk available")
@@ -1192,6 +1194,11 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
                                 action: #selector(changeAvailability(_:)))
         keepAwake.state = settings.bool(forKey: "keepMacAvailable") ? .on : .off
         keepAwake.toolTip = "Prevents idle system sleep. The display can still turn off."
+        if awayEnabled {
+            keepAwake.state = .on
+            keepAwake.isEnabled = false
+            keepAwake.title = "Kept awake by Away Mode"
+        }
         keepAwake.sizeToFit()
         alert.accessoryView = keepAwake
         alert.addButton(withTitle: "Schedule a job")
@@ -1416,8 +1423,65 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         }
     }
 
+    private var awayEnabled: Bool { settings.bool(forKey: "awayMode") }
+    private var awayTimer: Timer?
+
+    private func monitorAway() {
+        awayTimer?.invalidate()
+        awayTimer = nil
+        guard awayEnabled else { return }
+        awayTimer = Timer(timeInterval: 10, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.awayEnabled, !self.accountHost.running else { return }
+                try? self.startPrivateSync()
+            }
+        }
+        RunLoop.main.add(awayTimer!, forMode: .common)
+    }
+
+    private func setAway(_ enabled: Bool, restoreLAN: Bool = true) {
+        if enabled { settings.set(settings.bool(forKey: "privateSyncEnabled"), forKey: "beforeAwaySync") }
+        settings.set(enabled, forKey: "awayMode")
+        let sync = enabled || (restoreLAN && settings.bool(forKey: "beforeAwaySync"))
+        settings.set(sync, forKey: "privateSyncEnabled")
+        accountHost.stop()
+        updateAvailability()
+        monitorAway()
+        if sync { try? startPrivateSync() }
+    }
+
+    @objc private func showAwayMode() {
+        let alert = NSAlert()
+        let address = accountHost.code()?.components(separatedBy: "|").dropFirst().first
+        alert.messageText = !awayEnabled ? "Away Mode" : (address == nil ? "Away Mode · connecting" : "Away Mode · ready")
+        let route = awayEnabled ? (address.map { "Mac address: " + $0 + ". On Android open Remote laptop → Use Away Mode." } ?? "Waiting for Tailscale. Check that it is connected. Jeevan retries automatically.") : "Switch private sync to Tailscale only. Leave Tailscale connected on both devices."
+        alert.informativeText = route + "\n\nKeeps the system awake while Jeevan runs, even on battery. Leave the lid open and connect power. The display can turn off. Screen control also needs Screen Sharing."
+        let login = NSButton(checkboxWithTitle: "Start Jeevan at login", target: nil, action: nil)
+        let registered = SMAppService.mainApp.status == .enabled || SMAppService.mainApp.status == .requiresApproval
+        login.state = registered ? .on : .off
+        login.sizeToFit()
+        alert.accessoryView = login
+        alert.addButton(withTitle: awayEnabled ? "Turn off Away Mode" : "Turn on Away Mode")
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Refresh / save login setting")
+        let choice = alert.runModal()
+        guard choice != .alertSecondButtonReturn else { return }
+        if choice == .alertFirstButtonReturn { setAway(!awayEnabled) }
+        do {
+            if login.state == .on && !registered { try SMAppService.mainApp.register() }
+            if login.state == .off && registered { try SMAppService.mainApp.unregister() }
+            if SMAppService.mainApp.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
+        } catch { NSAlert(error: error).runModal() }
+        if awayEnabled {
+            Task {
+                for _ in 0..<20 where self.accountHost.code() == nil { try? await Task.sleep(nanoseconds: 200_000_000) }
+                if self.awayEnabled { self.showAwayMode() }
+            }
+        }
+    }
+
     private func startPrivateSync() throws {
-        try accountHost.start()
+        try accountHost.start(away: awayEnabled)
         try DeskPlan.publishWorkList(settings.string(forKey: "workList") ?? "", to: accountHost.macFile)
         settings.set(true, forKey: "privateSyncEnabled")
     }
@@ -1440,6 +1504,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(code, forType: .string)
             case .alertThirdButtonReturn:
+                if awayEnabled { setAway(false, restoreLAN: false) }
                 settings.set(false, forKey: "privateSyncEnabled")
                 accountHost.stop()
                 setReply("Private account sync stopped.")
@@ -1472,6 +1537,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
                     setReply("Couldn’t start private sync.")
                 }
             case .alertThirdButtonReturn:
+                if awayEnabled { setAway(false, restoreLAN: false) }
                 settings.set(false, forKey: "privateSyncEnabled")
                 accountHost.stop()
                 setReply("Private account sync stopped.")
@@ -3857,6 +3923,35 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
 @main
 enum DeskAssistantApp {
     @MainActor static func main() {
+        if CommandLine.arguments.dropFirst().first == "--away-navigation" {
+            let args = CommandLine.arguments
+            guard args.count == 4, let timestamp = Double(args[3]),
+                  abs(Date().timeIntervalSince1970 - timestamp / 1000) <= 12,
+                  UserDefaults.standard.bool(forKey: "awayMode"),
+                  AXIsProcessTrusted(), let app = NSWorkspace.shared.frontmostApplication,
+                  app.activationPolicy == .regular else { exit(EXIT_FAILURE) }
+            let command = args[2]
+            let press: CGEvent?, release: CGEvent?
+            switch command {
+            case "scroll up", "scroll down":
+                press = AppNavigation.pageKey(up: command == "scroll up", down: true)
+                release = AppNavigation.pageKey(up: command == "scroll up", down: false)
+            case "next tab", "previous tab":
+                guard ["com.apple.Safari", "com.google.Chrome", "org.mozilla.firefox", "com.microsoft.edgemac"]
+                    .contains(app.bundleIdentifier ?? "") else { exit(EXIT_FAILURE) }
+                press = CGEvent(keyboardEventSource: nil, virtualKey: 48, keyDown: true)
+                release = CGEvent(keyboardEventSource: nil, virtualKey: 48, keyDown: false)
+                let flags: CGEventFlags = command == "next tab" ? [.maskControl] : [.maskControl, .maskShift]
+                press?.flags = flags
+                release?.flags = flags
+            default: exit(EXIT_FAILURE)
+            }
+            guard let press, let release, NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier
+            else { exit(EXIT_FAILURE) }
+            press.postToPid(app.processIdentifier)
+            release.postToPid(app.processIdentifier)
+            return
+        }
         if CommandLine.arguments.contains("--private-plan-brief") {
             let limit = 4 * 1024 * 1024
             guard let data = try? FileHandle.standardInput.read(upToCount: limit + 1),

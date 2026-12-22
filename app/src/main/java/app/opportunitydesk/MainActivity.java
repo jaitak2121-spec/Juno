@@ -92,7 +92,7 @@ public final class MainActivity extends Activity {
     private final Runnable syncTick = this::syncAccount;
     private boolean accountForeground;
     private boolean accountBusy;
-    private int accountGeneration;
+    private volatile int accountGeneration;
     private String accountStatus = "Ready to sync.";
     private String lastMacSessions = "";
     private final android.database.ContentObserver calendarObserver = new android.database.ContentObserver(
@@ -2227,7 +2227,7 @@ public final class MainActivity extends Activity {
         if (connected) addButton(body, "Disconnect this phone", false, () -> {
             accountGeneration++;
             accountStatus = "Ready to sync.";
-            prefs.edit().remove("privateSyncToken").remove("privateSyncIv").remove("privateSyncWakeMac").apply();
+            prefs.edit().remove("awayHost").remove("waitingJobs").remove("privateSyncToken").remove("privateSyncIv").remove("privateSyncWakeMac").apply();
             syncHandler.removeCallbacks(syncTick);
             dialog.dismiss();
         });
@@ -2250,7 +2250,11 @@ public final class MainActivity extends Activity {
                         try {
                             var edit = prefs.edit();
                             ResearchClient.storeSecret(edit, PrivateSync.SECRET, code);
-                            edit.remove("privateSyncWakeMac");
+                            edit.remove("privateSyncWakeMac").remove("awayHost").remove("waitingJobs").remove("seenJobs");
+                            if (existing.optBoolean("away")) {
+                                edit.putString("awayHost", host.host());
+                                getPreferences(MODE_PRIVATE).edit().putString("remoteMacTailscaleAddress", host.host()).apply();
+                            }
                             String hardware = existing.optString("wakeMac");
                             if (PrivateSync.validWakeMac(hardware)) edit.putString("privateSyncWakeMac", hardware);
                             edit.apply();
@@ -2290,11 +2294,24 @@ public final class MainActivity extends Activity {
         accountBusy = true;
         new Thread(() -> {
             try {
-                var host = PrivateSync.parse(ResearchClient.loadSecret(this, PrivateSync.SECRET));
+                var host = pairedHost();
                 var result = host.request(new JSONObject(outgoing));
+                if (host.host().startsWith("100.") && generation == accountGeneration) {
+                    flushWaitingJobs(host, generation);
+                }
                 runOnUiThread(() -> {
                     if (isDestroyed() || generation != accountGeneration) return;
-                    accountStatus = "Connected to your Mac. Progress is up to date.";
+                    accountStatus = host.host().startsWith("100.") ? "Away Mode · synced over Tailscale" : "Connected to your Mac. Progress is up to date.";
+                    var completed = result.optJSONArray("completedJobs");
+                    if (completed != null) {
+                        var prefs = DeskData.prefs(this);
+                        var seen = prefs.getStringSet("seenJobs", java.util.Collections.emptySet());
+                        var ids = new java.util.HashSet<String>();
+                        for (int i = 0; i < completed.length(); i++) ids.add(completed.optString(i));
+                        if (!seen.containsAll(ids)) Toast.makeText(this,
+                            "Mac job finished · See Remote laptop → View Mac jobs", Toast.LENGTH_LONG).show();
+                        prefs.edit().putStringSet("seenJobs", ids).apply();
+                    }
                     String hardware = result.optString("wakeMac");
                     if (PrivateSync.validWakeMac(hardware)) {
                         DeskData.prefs(this).edit().putString("privateSyncWakeMac", hardware).apply();
@@ -2336,7 +2353,7 @@ public final class MainActivity extends Activity {
         new Thread(() -> {
             String text;
             try {
-                var host = PrivateSync.parse(ResearchClient.loadSecret(this, PrivateSync.SECRET));
+                var host = pairedHost();
                 text = host.planBrief();
             } catch (Exception error) {
                 text = "Couldn’t get a plan brief. Check that Jeevan Desk is awake and connected to your private network.";
@@ -2366,7 +2383,7 @@ public final class MainActivity extends Activity {
             boolean ready = false;
             boolean sent = false;
             try {
-                var host = PrivateSync.parse(ResearchClient.loadSecret(this, PrivateSync.SECRET));
+                var host = pairedHost();
                 host.wake(network, hardware);
                 sent = true;
                 long deadline = android.os.SystemClock.elapsedRealtime() + 30_000;
@@ -2409,7 +2426,7 @@ public final class MainActivity extends Activity {
         new Thread(() -> {
             String status;
             try {
-                var host = PrivateSync.parse(ResearchClient.loadSecret(this, PrivateSync.SECRET));
+                var host = pairedHost();
                 var jobs = host.planJobs();
                 var lines = new ArrayList<String>();
                 for (int i = jobs.length() - 1; i >= Math.max(0, jobs.length() - 6); i--) {
@@ -2473,21 +2490,97 @@ public final class MainActivity extends Activity {
             initial.getYear(), initial.getMonthValue() - 1, initial.getDayOfMonth()).show();
     }
 
+    private PrivateSync pairedHost() throws Exception {
+        String code = ResearchClient.loadSecret(this, PrivateSync.SECRET);
+        String ip = DeskData.prefs(this).getString("awayHost", "");
+        return ip.isEmpty() ? PrivateSync.parse(code) : awayRoute(PrivateSync.parse(code), ip);
+    }
+
+    private static PrivateSync awayRoute(PrivateSync original, String ip) {
+        if (!isTailscaleMacAddress(ip) || ip.endsWith(".ts.net")) throw new IllegalArgumentException();
+        return new PrivateSync(ip, original.port(), original.fingerprint(), original.token());
+    }
+
+    private void checkAway(String ip) {
+        int generation = accountGeneration;
+        Toast.makeText(this, "Checking paired Mac…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            try {
+                var host = awayRoute(PrivateSync.parse(ResearchClient.loadSecret(this, PrivateSync.SECRET)), ip);
+                var result = host.request(null);
+                if (!result.optBoolean("away")) throw new java.io.IOException();
+                String power = result.optString("power", "") + (result.has("battery") && !result.isNull("battery")
+                    ? " · " + result.optInt("battery") + "%" : "");
+                runOnUiThread(() -> {
+                    if (generation != accountGeneration || isDestroyed()) return;
+                    accountGeneration++;
+                    DeskData.prefs(this).edit().putString("awayHost", ip).apply();
+                    getPreferences(MODE_PRIVATE).edit().putString("remoteMacTailscaleAddress", ip).apply();
+                    accountStatus = "Connected through Tailscale";
+                    syncAccount();
+                    handoffMessage("Away Mode connected · " + power + "\nYou can now send Mac jobs.");
+                });
+            } catch (Exception ex) {
+                runOnUiThread(() -> {
+                    if (generation == accountGeneration && !isDestroyed())
+                        handoffMessage("Couldn’t verify the paired Mac. Check Tailscale, Mac Away Mode and the IP. Your existing route is unchanged.");
+                });
+            }
+        }, "jeevan-away-check").start();
+    }
+
+    private void flushWaitingJobs(PrivateSync host, int generation) {
+        var prefs = DeskData.prefs(this);
+        for (String entry : prefs.getStringSet("waitingJobs", java.util.Collections.emptySet())) {
+            if (generation != accountGeneration) return;
+            try {
+                var job = new JSONObject(entry);
+                boolean expired = System.currentTimeMillis() > job.getLong("expires");
+                if (!expired) host.scheduleMacJob(job.getString("id"), job.getLong("due"), job.optString("app", null));
+                runOnUiThread(() -> {
+                    if (generation != accountGeneration) return;
+                    var left = new java.util.HashSet<>(prefs.getStringSet("waitingJobs", java.util.Collections.emptySet()));
+                    left.remove(entry);
+                    prefs.edit().putStringSet("waitingJobs", left).apply();
+                    Toast.makeText(this, expired ? "Mac retry expired." : "Job delivered to Mac.", Toast.LENGTH_SHORT).show();
+                });
+            } catch (Exception offline) { return; }
+        }
+    }
+
     private void sendMacJob(long due, String app) {
         int generation = accountGeneration;
+        String id = java.util.UUID.randomUUID().toString();
         new Thread(() -> {
-            String status;
             try {
-                var host = PrivateSync.parse(ResearchClient.loadSecret(this, PrivateSync.SECRET));
-                host.scheduleMacJob(due, app);
-                status = "Job queued. Open Mac jobs to check the result.";
+                var host = pairedHost();
+                if (generation != accountGeneration) return;
+                host.scheduleMacJob(id, due, app);
+                runOnUiThread(() -> {
+                    if (!isDestroyed() && generation == accountGeneration) handoffMessage("Job queued. Open Mac jobs to check the result.");
+                });
             } catch (Exception error) {
-                status = "Couldn’t queue the job. Check that the Mac is reachable and running the latest Jeevan Desk.";
+                runOnUiThread(() -> {
+                    if (isDestroyed() || generation != accountGeneration) return;
+                    var prefs = DeskData.prefs(this);
+                    if (!prefs.contains("awayHost")) { handoffMessage("Couldn’t confirm delivery. Check Mac jobs and your connection."); return; }
+                    new AlertDialog.Builder(this).setTitle("Delivery unconfirmed")
+                        .setMessage("Retry for up to one hour while Jeevan is open on your phone? A late job can run as soon as your Mac reconnects.")
+                        .setNegativeButton("Cancel", null).setPositiveButton("Retry automatically", (dialog, which) -> {
+                            if (generation != accountGeneration) return;
+                            var waiting = new java.util.HashSet<>(prefs.getStringSet("waitingJobs", java.util.Collections.emptySet()));
+                            if (waiting.size() >= 20) { handoffMessage("Phone queue is full."); return; }
+                            var job = new JSONObject();
+                            put(job, "id", id);
+                            put(job, "due", due);
+                            put(job, "expires", System.currentTimeMillis() + 3600000L);
+                            if (app != null) put(job, "app", app);
+                            waiting.add(job.toString());
+                            prefs.edit().putStringSet("waitingJobs", waiting).apply();
+                            handoffMessage("Saved on phone. Keep Jeevan open to retry.");
+                        }).show();
+                });
             }
-            String result = status;
-            runOnUiThread(() -> {
-                if (!isDestroyed() && generation == accountGeneration) handoffMessage(result);
-            });
         }, "jeevan-send-mac-job").start();
     }
 
@@ -3311,6 +3404,7 @@ public final class MainActivity extends Activity {
                 return;
             }
             if (!capturingPlan) {
+                if (awayVoice(AssistantCommand.normalized(prompt), spoken)) return;
                 var filing = VoiceNotes.filing(prompt);
                 if (filing != null) {
                     VoiceNotes.save(MainActivity.this, null, filing.text(), filing.folder());
@@ -3528,6 +3622,37 @@ public final class MainActivity extends Activity {
                 "Review opportunity draft", () -> opportunityDraft(capture, link, null)), spoken);
             if (!link.isEmpty()) addButton(answer, "Research deadline and prep", false,
                 () -> research("Research this " + capture.type() + " at " + link + ". Verify the official cutoff and suggest the first prep step.", false));
+        }
+
+        private boolean awayVoice(String text, boolean spoken) {
+            var match = java.util.regex.Pattern.compile(
+                "(?:please |can you )?(scroll up|scroll down|next tab|previous tab|open calculator|open notes|open calendar|open reminders) on (?:my |the )?(?:mac|macbook)").matcher(text);
+            if (!match.matches() || !DeskData.prefs(MainActivity.this).contains("awayHost")) return false;
+            String action = match.group(1);
+            int generation = accountGeneration;
+            long sent = System.currentTimeMillis();
+            new Thread(() -> {
+                String status;
+                try {
+                    var host = pairedHost();
+                    if (generation != accountGeneration || !host.host().startsWith("100.")) return;
+                    if (action.startsWith("open ")) {
+                        host.scheduleMacJob(java.util.UUID.randomUUID().toString(), sent, action.substring(5));
+                        status = "Queued on your Mac. Check Mac jobs for the result.";
+                    } else {
+                        status = host.navigate(action, sent) ? "Sent to the active Mac window."
+                            : "Check Accessibility for Desk Assistant and the active window. Tab commands need a supported browser.";
+                    }
+                } catch (Exception e) {
+                    status = "Couldn’t confirm that action. Check your Mac and Tailscale connection.";
+                }
+                String reply = status;
+                runOnUiThread(() -> {
+                    if (generation == accountGeneration && !isDestroyed() && dialog.isShowing())
+                        turn(new AssistantReply(reply, null, null), spoken);
+                });
+            }, "jeevan-away-voice").start();
+            return true;
         }
 
         private boolean planningTurn(String prompt, boolean spoken) {
@@ -4384,6 +4509,35 @@ public final class MainActivity extends Activity {
         if (!value(address).isEmpty()) addButton(content, "Forget Mac address", false, () -> {
             preferences.edit().remove("remoteMacTailscaleAddress").apply();
             address.setText("");
+        });
+        addText(content, "Away Mode", 18, INK, true);
+        var sync = DeskData.prefs(this);
+        String away = sync.getString("awayHost", "");
+        addText(content, away.isEmpty() ? "Enable Away Mode on your Mac first. Enter its Tailscale IPv4 above to use your existing pairing over mobile data." :
+            "Tailscale · " + away + " · " + accountStatus, 15, MUTED, false);
+        addButton(content, "Use Away Mode / check Mac", false, () -> {
+            String ip = value(address);
+            if (!isTailscaleMacAddress(ip) || ip.endsWith(".ts.net")) {
+                address.setError("Enter the Mac’s 100.x Tailscale IPv4 address.");
+                return;
+            }
+            if (!sync.contains("privateSyncToken")) { dialog.dismiss(); showPrivateAccount(); return; }
+            dialog.dismiss();
+            checkAway(ip);
+        });
+        if (!away.isEmpty()) addButton(content, "Return to original pairing", false, () -> {
+            accountGeneration++;
+            sync.edit().remove("awayHost").apply();
+            accountStatus = "Checking original pairing…";
+            dialog.dismiss();
+            syncAccount();
+        });
+        addText(content, "In Away Mode, use Talk to Jeevan. Say “Scroll down on my Mac”, “Next tab on my Mac” or “Open Calculator on my Mac”. These run without another confirmation.", 14, MUTED, false);
+        int pending = sync.getStringSet("waitingJobs", java.util.Collections.emptySet()).size();
+        if (pending > 0) addButton(content, "Cancel phone retries (" + pending + ")", false, () -> {
+            accountGeneration++;
+            sync.edit().remove("waitingJobs").apply();
+            dialog.dismiss();
         });
         addButton(content, "Send a Mac job", false, this::chooseMacJob);
         addButton(content, "View Mac jobs", false, this::showMacPlanJobs);

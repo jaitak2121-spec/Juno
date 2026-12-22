@@ -35,7 +35,7 @@ record PrivateSync(String host, int port, byte[] fingerprint, String token) {
         int first = Integer.parseInt(parts[0]);
         int second = Integer.parseInt(parts[1]);
         int port = Integer.parseInt(fields[2]);
-        boolean local = first == 10 || (first == 172 && second >= 16 && second <= 31) ||
+        boolean local = (first == 100 && second >= 64 && second <= 127) || first == 10 || (first == 172 && second >= 16 && second <= 31) ||
             (first == 192 && second == 168);
         if (!local || port < 1024 || port > 65535) throw new IllegalArgumentException("Use a private network.");
         byte[] digest = new byte[32];
@@ -95,15 +95,20 @@ record PrivateSync(String host, int port, byte[] fingerprint, String token) {
         throw new IOException("Connect to the same local network as the paired Mac.");
     }
 
+    boolean navigate(String action, long sent) throws Exception {
+        var message = new JSONObject().put("action", action).put("sent", sent);
+        return request("/navigate", message).optBoolean("sent");
+    }
+
     String planBrief() throws Exception {
         String brief = request("/plan-brief", null).optString("brief").trim();
         if (brief.isEmpty()) throw new IOException("The Mac returned an empty plan brief.");
         return brief;
     }
 
-    void scheduleMacJob(long due, String app) throws Exception {
+    void scheduleMacJob(String id, long due, String app) throws Exception {
         var job = new JSONObject();
-        job.put("id", java.util.UUID.randomUUID().toString());
+        job.put("id", id);
         job.put("due", due);
         if (app != null) {
             job.put("kind", "open-app");
@@ -148,7 +153,7 @@ record PrivateSync(String host, int port, byte[] fingerprint, String token) {
         var address = new URL("https", host, port, path);
         var connection = (HttpsURLConnection) address.openConnection(java.net.Proxy.NO_PROXY);
         connection.setSSLSocketFactory(ssl.getSocketFactory());
-        // The pairing code binds this literal LAN address to one exact certificate.
+        // The pairing code binds this literal private address to one exact certificate.
         connection.setHostnameVerifier((name, session) -> host.equals(name));
         connection.setInstanceFollowRedirects(false);
         connection.setConnectTimeout(4_000);

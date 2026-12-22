@@ -389,7 +389,7 @@ final class PrivateSyncHost {
     var running: Bool { process?.isRunning == true }
     var macFile: URL { directory.appendingPathComponent("mac.json") }
 
-    func start() throws {
+    func start(away: Bool = false) throws {
         guard !running else { return }
         let files = FileManager.default
         try files.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -404,6 +404,7 @@ final class PrivateSyncHost {
         let command = Process()
         command.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         command.arguments = ["python3", script.path, directory.path, "--planner", executable.path]
+        if away { command.arguments?.append("--away") }
         command.environment = ["PATH": "/opt/homebrew/bin:/usr/local/bin:/Library/Frameworks/Python.framework/Versions/Current/bin:/usr/bin:/bin",
                                "PYTHONDONTWRITEBYTECODE": "1"]
         command.standardOutput = FileHandle.nullDevice
