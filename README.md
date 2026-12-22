@@ -7,7 +7,7 @@ Voice control for your Mac and a planner for your Mac and Android. Say **“Juno
 ## Download
 
 - [Android APK](https://github.com/jaitak2121-spec/Juno/releases/latest/download/Juno-Android.apk) · Android 8.0 or later, debug build
-- [Mac voice assistant ZIP](https://github.com/jaitak2121-spec/Juno/releases/latest/download/Juno-Mac.zip) · macOS 13 or later. Wake after fully quitting requires macOS Vocal Shortcuts.
+- [Mac voice assistant ZIP](https://github.com/jaitak2121-spec/Juno/releases/latest/download/Juno-Mac.zip) · macOS 13 or later. From 0.12.1, opt into Juno Listener to wake the main app after quitting.
 - [Desktop companion ZIP](https://github.com/jaitak2121-spec/Juno/releases/latest/download/Juno-Desktop.zip) · Python 3.9+ with Tkinter. On macOS, extract the ZIP and open **Open Juno.command**. You can also run `python3 opportunity_desk.py` from the extracted folder.
 
 ### Updating to Juno
@@ -30,7 +30,7 @@ Juno's Aurora theme uses a graphite-and-violet Mac workspace, a matching Android
 - Select **Start chat** or say **“Let’s chat”** for a conversation with Gemini, including follow-up questions in English, Hindi or Hinglish. **End chat** clears the conversation from Juno. Gemini receives the chat text and recent turns. Saved plans, notes and calendar data stay in Juno.
 - Open **Memory** to see your saved notes. Say or type **“Remember that I study best after lunch,”** then later ask **“What do you remember about lunch?”** Ask **“What’s my plan?”** to check your work list and priorities.
 - Memory includes **Personality**, **Plans**, **Schedule**, and **Notes**. Say **“I study best after lunch”** to record that preference, or **“Save in plan Hackathon: draft the demo”** to file a note in a named plan. Use **File a note** to create another folder. Memory notes can sync using the existing linked notes folder. Open **Schedule** for the current calendar and upcoming work; on Mac, confirmed calendar changes refresh the schedule.
-- On Mac, Juno launches into the menu bar after setup. With local wake enabled and microphone and speech permissions granted, say **“Juno”** to start a background conversation. A small, fixed voice indicator displays Listening, Thinking, or Speaking while the main window is closed. Say **“Goodbye”** to end it. Say **“Show my plan”**, **“Show my schedule”**, or **“Show my memory”** to open the appropriate view. You can also choose **Open Juno** from the menu-bar icon. When the process is fully quit, macOS Vocal Shortcuts are needed to launch it by name.
+- On Mac, Juno launches into the menu bar after setup. With local wake enabled and microphone and speech permissions granted, say **“Juno”** to start a background conversation. A small, fixed voice indicator displays Listening, Thinking, or Speaking while the main window is closed. Say **“Goodbye”** to end it. Say **“Show my plan”**, **“Show my schedule”**, or **“Show my memory”** to open the appropriate view. You can also choose **Open Juno** from the menu-bar icon. For wake after the main app quits, enable [Juno Listener](#juno-listener).
 
 - To enroll once for Android and Mac, save your name and enroll your voice on either device. Link the same shared plan on both devices. On Android open **Desk settings → Connect phone / laptop**. On Mac open **Connect phone**. Choose **Transfer name and voice → Share my profile** on the enrolled device, let the file sync, then choose **Use transfer code** on the other device and enter the code shown. The linked file carries an encrypted copy of your name and voice embeddings. Keep the code private. On Mac, install the voice matching runtime once. Set up **“Hey Juno”** in macOS Vocal Shortcuts if you want wake-by-voice.
 - Open **Workload manager** under **Today → Planning** on Android or in the Mac sidebar. Say **“Manage my work”** to ask for it. Android groups committed opportunities, active weekly goals, and work-list tasks, then suggests non-overlapping next actions around your calendar and tracked blocks. Considering opportunities stay available for a decision. On Mac the manager shows priorities from the attached phone plan plus the Mac work list. Say **“Start my next task”**, then **“Confirm focus”** to run a focus timer on Mac.
@@ -139,7 +139,18 @@ On Mac, click **Plan before an event**, enter when the meeting starts, and choos
 
 ### Set up “Juno” or “Hey Juno”
 
-Enable **Listen for Juno while the app is open** in Juno’s **Voice setup** and save. Say **“Juno”** to wake the app from Standby, even with another app in front. **“Go to sleep”** and **“Goodbye”** end the current conversation and return it to Standby. Quit Juno or turn the setting off to stop the built-in wake listener.
+Enable **Listen for Juno while the app is open** in Juno’s **Voice setup** and save. Say **“Juno”** to wake the app from Standby, even with another app in front. **“Go to sleep”** and **“Goodbye”** end the current conversation and return it to Standby. Turning that setting off stops the main app’s wake detector. The optional login listener has separate controls.
+
+#### Juno Listener
+
+1. Install Juno.app in Applications. Enable **Allow a Vocal Shortcut to start listening** in Voice setup so Juno accepts the listening URL. Open the menu-bar waveform and choose **Background Listener… → Enable Listener at Login**. Approve the login item if macOS asks.
+2. Choose **Quit Main App**. Allow microphone and speech access for **Juno Listener** when prompted. Its microphone menu reports readiness. Say **“Juno”** on an awake, unlocked Mac, pause for **“Hmm?”**, then ask the time. The listener stops capture before opening the containing app and remains idle while Juno runs.
+3. The helper starts at login and only recognizes wake phrases on device. It stores its status, never recordings or transcripts. Anyone nearby can say the wake phrase. Owner voice matching is separate. A Mac in system sleep cannot run this listener.
+4. From the microphone menu, pause the helper or quit it until next login. From the main app’s waveform menu, **Quit Completely and Disable Listener** unregisters the helper and quits the main app. Separately configured macOS Vocal Shortcuts can still open Juno. Disable those in Accessibility if you want them off too.
+
+For phone jobs, private sync and Away Mode, close the dashboard and leave the main app running. Enable **Start Juno at login** in Away Mode for those services. The listener alone only launches Juno by voice.
+
+#### Optional macOS Vocal Shortcut
 
 1. In Juno’s **Voice setup**, enable **Allow a Vocal Shortcut to start listening** and save.
 2. In the macOS **Shortcuts** app, create a shortcut named **Listen with Juno** with one **Open URLs** action pointing to `juno-mac://listen`. Run it once to test the app opens.

@@ -9,6 +9,27 @@ import Speech
 import UniformTypeIdentifiers
 import WebKit
 
+enum LoginWake {
+    static let id = "app.opportunitydesk.voice.wake"
+    static var service: SMAppService { SMAppService.loginItem(identifier: id) }
+    static var registered: Bool { service.status == .enabled || service.status == .requiresApproval }
+    static func enable() throws {
+        if !registered { try service.register() }
+        if service.status == .enabled && NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty {
+            let url = Bundle.main.bundleURL.appendingPathComponent("Contents/Library/LoginItems/Juno Listener.app")
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = false
+            NSWorkspace.shared.openApplication(at: url, configuration: config) { _, error in
+                if let error { NSLog("Juno Listener startup: %@", error.localizedDescription) }
+            }
+        }
+    }
+    static func disable() throws {
+        if registered { try service.unregister() }
+        for helper in NSRunningApplication.runningApplications(withBundleIdentifier: id) { helper.terminate() }
+    }
+}
+
 final class DeskWindow: NSWindow {
     override var canBecomeKey: Bool { true }
 }
@@ -200,7 +221,13 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
             menu.addItem(row)
         }
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Quit Juno", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let manage = NSMenuItem(title: "Background Listener…", action: #selector(manageListener), keyEquivalent: "")
+        manage.target = self
+        menu.addItem(manage)
+        let quitAll = NSMenuItem(title: "Quit Completely and Disable Listener", action: #selector(quitCompletely), keyEquivalent: "")
+        quitAll.target = self
+        menu.addItem(quitAll)
+        menu.addItem(withTitle: "Quit Main App", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         item.menu = menu
         statusItem = item
         NotificationCenter.default.addObserver(self, selector: #selector(calendarChanged(_:)),
@@ -219,6 +246,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
             showWindow()
             showSetup()
         }
+        if settings.bool(forKey: "localWakeEnabled"), !active, !requestingPermission { requestWakeAccessIfNeeded() }
         scheduleWake()
     }
 
@@ -298,6 +326,30 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         buildWindow()
         backgroundVoice = true
         startListening(wakeResponse: true)
+    }
+
+    @objc private func manageListener() {
+        let alert = NSAlert()
+        alert.messageText = "Listen for Juno after quitting"
+        alert.informativeText = "Juno Listener starts at login and uses on-device speech recognition while the main app is closed. Audio is not saved. Use the microphone menu to pause it. The main app has its own wake setting under Voice setup."
+        alert.addButton(withTitle: LoginWake.registered ? "Disable Listener" : "Enable Listener at Login")
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Login Items…")
+        let result = alert.runModal()
+        if result == .alertThirdButtonReturn { SMAppService.openSystemSettingsLoginItems(); return }
+        guard result == .alertFirstButtonReturn else { return }
+        do {
+            if LoginWake.registered { try LoginWake.disable() }
+            else {
+                try LoginWake.enable()
+                if LoginWake.service.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
+            }
+        } catch { NSAlert(error: error).runModal() }
+    }
+
+    @objc private func quitCompletely() {
+        do { try LoginWake.disable(); NSApp.terminate(nil) }
+        catch { NSAlert(error: error).runModal() }
     }
 
     @objc private func openFromMenu() { showWindow() }
@@ -4101,6 +4153,15 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
 @main
 enum DeskAssistantApp {
     @MainActor static func main() {
+        if let option = CommandLine.arguments.dropFirst().first,
+           ["--enable-login-listener", "--listener-status", "--disable-login-listener"].contains(option) {
+            do {
+                if option == "--enable-login-listener" { try LoginWake.enable() }
+                if option == "--disable-login-listener" { try LoginWake.disable() }
+                print("Listener registration", LoginWake.service.status.rawValue, "main login", SMAppService.mainApp.status.rawValue)
+            } catch { print("Registration error", error); exit(EXIT_FAILURE) }
+            return
+        }
         if CommandLine.arguments.dropFirst().first == "--away-navigation" {
             let args = CommandLine.arguments
             guard args.count == 4, let timestamp = Double(args[3]),

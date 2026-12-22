@@ -4,7 +4,7 @@ Juno should work from a short conversation while the dashboard stays closed. Eve
 
 ## 0.12.0 baseline
 
-- Mac and Android use Juno branding and retain the existing application IDs. The Mac listens for “Juno” or “Hey Juno” while running. Launch after quitting requires separate macOS Vocal Shortcut training.
+- Mac and Android use Juno branding and retain the existing application IDs. The Mac listens for “Juno” or “Hey Juno” while running. The optional Juno Listener login item in 0.12.1 handles wake after the main app exits. Test login, handoff, pause, microphone denial and complete shutdown separately.
 - Heart and Beta handle spoken replies locally when installed. Speech recognition still depends on the selected language. Quiet replies, a small Mac indicator, quick controls and the full workspace serve different situations.
 - Mac People is experimental. A name requires a unique voice and face match. Recognition personalizes a greeting and never grants owner privileges. Guest templates stay on this Mac. Android has owner voice enrollment only.
 - Plans, daily and weekly targets, workload, mood, notes, focus tracking, scheduled jobs, private account sync and Desktop Control each have distinct limits. The [guide](README.md) lists the controls and data boundaries. A screen-sharing connection alone does not test the job queue.
