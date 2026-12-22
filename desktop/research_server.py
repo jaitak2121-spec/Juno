@@ -1,4 +1,4 @@
-"""Private research endpoint for Orion. Run behind an HTTPS reverse proxy."""
+"""Private research endpoint for Juno. Run behind an HTTPS reverse proxy."""
 
 import hmac
 import json

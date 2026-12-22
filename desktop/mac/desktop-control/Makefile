@@ -10,7 +10,7 @@ help:
 	@echo "make app-debug   same, with a faster debug build of the app"
 	@echo "make app-adhoc   same as make app, ad-hoc signed (permissions drop on each rebuild)"
 	@echo "make forget-signing  delete the local signing identity make app created (its own keychain)"
-	@echo "make open        open Orion Desktop Control"
+	@echo "make open        open Juno Desktop Control"
 	@echo "make doctor      check permissions, keys and models, with fixes in plain words"
 	@echo "make demo        safe dry run in the terminal with the scripted demo model (no key)"
 	@echo "make brain       run the brain on ws://127.0.0.1:8765 (the app starts one by itself)"
@@ -49,7 +49,7 @@ brain-only:
 	scripts/install.sh --brain
 
 open:
-	open "app/build/Orion Desktop Control.app"
+	open "app/build/Juno Desktop Control.app"
 
 $(PY):
 	scripts/install.sh --brain

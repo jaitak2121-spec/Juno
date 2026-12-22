@@ -15,7 +15,7 @@ python3 -m venv "$root/runtime"
 "$root/runtime/bin/python" -m pip install --disable-pip-version-check --only-binary=:all: sherpa-onnx==1.13.8 'numpy>=1.26,<3'
 "$root/runtime/bin/python" -c 'import numpy, sherpa_onnx'
 mv -f "$model_tmp" "$root/model.onnx"
-printf '%s\n' 'Voice matching is ready. Open Orion → Voice setup → Owner voice.'
+printf '%s\n' 'Voice matching is ready. Open Juno → Voice setup → Owner voice.'
 
 # Optional local people recognition with OpenCV Zoo YuNet and SFace.
 "$root/runtime/bin/python" -m pip install --disable-pip-version-check --only-binary=:all: opencv-python-headless==4.13.0.92

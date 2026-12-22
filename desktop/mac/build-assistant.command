@@ -2,7 +2,7 @@
 set -eu
 source_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 destination=${1:-"$source_dir/build"}
-app="$destination/Orion.app"
+app="$destination/Juno.app"
 build_tmp=$(mktemp -d)
 trap 'rm -rf "$build_tmp"' EXIT
 sdk=$(xcrun --sdk macosx --show-sdk-path)

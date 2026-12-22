@@ -453,13 +453,13 @@ public final class MainActivity extends Activity {
         var top = new LinearLayout(this);
         top.setGravity(Gravity.CENTER_VERTICAL);
         var copy = column();
-        addText(copy, "Orion", 29, Color.WHITE, true);
+        addText(copy, "Juno", 29, Color.WHITE, true);
         addText(copy, "Ask about your schedule, priorities, or focus time.", 15, STUDIO_TEXT, false);
         top.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
         addAssistantCore(top);
         panel.addView(top);
         var actions = actionRow(panel, roomForCompactColumns());
-        var talk = button("Talk to Orion", true, () -> showAssistant("", false));
+        var talk = button("Talk to Juno", true, () -> showAssistant("", false));
         talk.setTextColor(STUDIO);
         talk.setBackground(pressable(CORE_LIGHT, 13, 0));
         talk.setPadding(dp(6), dp(8), dp(6), dp(8));
@@ -2204,7 +2204,7 @@ public final class MainActivity extends Activity {
     private void showPrivateAccount() {
         var prefs = DeskData.prefs(this);
         var body = dialogBody();
-        addText(body, "Pair with Orion on your Mac. Work lists, goals, opportunities and focus progress sync while both apps are open and on the same private network.", 16, INK, false);
+        addText(body, "Pair with Juno on your Mac. Work lists, goals, opportunities and focus progress sync while both apps are open and on the same private network.", 16, INK, false);
         addText(body, "Mood check-ins, notes, Gemini settings and voice profiles stay outside account sync.", 15, MUTED, false);
         boolean connected = prefs.contains("privateSyncToken");
         if (connected) addText(body, accountStatus, 15, ACCENT, true);
@@ -2237,7 +2237,7 @@ public final class MainActivity extends Activity {
             final PrivateSync host;
             try { host = PrivateSync.parse(code); }
             catch (IllegalArgumentException error) {
-                field.setError("Paste the pairing code shown in Orion on your Mac.");
+                field.setError("Paste the pairing code shown in Juno on your Mac.");
                 return;
             }
             int generation = ++accountGeneration;
@@ -2280,7 +2280,7 @@ public final class MainActivity extends Activity {
                         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);
                     });
                 }
-            }, "orion-pair").start();
+            }, "juno-pair").start();
         });
     }
 
@@ -2341,7 +2341,7 @@ public final class MainActivity extends Activity {
             } finally {
                 runOnUiThread(() -> accountBusy = false);
             }
-        }, "orion-sync").start();
+        }, "juno-sync").start();
     }
 
     private void requestMacPlanBrief(java.util.function.Consumer<String> showResult) {
@@ -2356,24 +2356,24 @@ public final class MainActivity extends Activity {
                 var host = pairedHost();
                 text = host.planBrief();
             } catch (Exception error) {
-                text = "Couldn’t get a plan brief. Check that Orion is awake and connected to your private network.";
+                text = "Couldn’t get a plan brief. Check that Juno is awake and connected to your private network.";
             }
             String result = text;
             runOnUiThread(() -> {
                 if (!isDestroyed() && generation == accountGeneration) showResult.accept(result);
             });
-        }, "orion-mac-plan-brief").start();
+        }, "juno-mac-plan-brief").start();
     }
 
     private void wakeMyMac() {
         var prefs = DeskData.prefs(this);
         if (!prefs.contains("privateSyncToken")) {
-            handoffMessage("Pair with Orion before waking your Mac.");
+            handoffMessage("Pair with Juno before waking your Mac.");
             return;
         }
         String hardware = prefs.getString("privateSyncWakeMac", "");
         if (!PrivateSync.validWakeMac(hardware)) {
-            handoffMessage("Open Orion on the Mac and let private sync finish once on this phone.");
+            handoffMessage("Open Juno on the Mac and let private sync finish once on this phone.");
             return;
         }
         int generation = accountGeneration;
@@ -2410,16 +2410,16 @@ public final class MainActivity extends Activity {
                     showMacPlanJobs();
                 } else {
                     handoffMessage(wakeSent
-                        ? "Wake sent, but Orion on the Mac did not respond. Check the Mac’s Wake for network access setting and its connection."
+                        ? "Wake sent, but Juno on the Mac did not respond. Check the Mac’s Wake for network access setting and its connection."
                         : "Couldn’t send the wake signal. Connect this phone to the paired Mac’s local network.");
                 }
             });
-        }, "orion-wake-mac").start();
+        }, "juno-wake-mac").start();
     }
 
     private void showMacPlanJobs() {
         if (!DeskData.prefs(this).contains("privateSyncToken")) {
-            handoffMessage("Pair with Orion before scheduling jobs on your Mac.");
+            handoffMessage("Pair with Juno before scheduling jobs on your Mac.");
             return;
         }
         int generation = accountGeneration;
@@ -2437,7 +2437,7 @@ public final class MainActivity extends Activity {
                 }
                 status = lines.isEmpty() ? "No jobs have been sent to this Mac." : String.join("\n\n", lines);
             } catch (Exception error) {
-                status = "Couldn’t read Mac jobs. Check that Orion is awake and reachable.";
+                status = "Couldn’t read Mac jobs. Check that Juno is awake and reachable.";
             }
             String result = status;
             runOnUiThread(() -> {
@@ -2448,12 +2448,12 @@ public final class MainActivity extends Activity {
                     .setPositiveButton("Send a job", (dialog, which) -> chooseMacJob())
                     .setNegativeButton("Close", null).show();
             });
-        }, "orion-mac-plan-jobs").start();
+        }, "juno-mac-plan-jobs").start();
     }
 
     private void chooseMacJob() {
         if (!DeskData.prefs(this).contains("privateSyncToken")) {
-            handoffMessage("Pair with Orion before sending jobs to your Mac.");
+            handoffMessage("Pair with Juno before sending jobs to your Mac.");
             return;
         }
         String[] labels = {"Prepare my plan brief", "Open Calculator", "Open Calendar", "Open Notes", "Open Reminders"};
@@ -2465,11 +2465,11 @@ public final class MainActivity extends Activity {
 
     private void confirmMacJob(String title, String app) {
         if (!DeskData.prefs(this).contains("privateSyncToken")) {
-            handoffMessage("Pair with Orion before sending jobs to your Mac.");
+            handoffMessage("Pair with Juno before sending jobs to your Mac.");
             return;
         }
         new AlertDialog.Builder(this).setTitle(title)
-            .setMessage("Your paired Mac runs this when Orion is awake and connected.")
+            .setMessage("Your paired Mac runs this when Juno is awake and connected.")
             .setPositiveButton("Send now", (dialog, which) -> sendMacJob(System.currentTimeMillis(), app))
             .setNeutralButton("Schedule", (dialog, which) -> scheduleMacJob(app))
             .setNegativeButton("Cancel", null).show();
@@ -2526,7 +2526,7 @@ public final class MainActivity extends Activity {
                         handoffMessage("Couldn’t verify the paired Mac. Check Tailscale, Mac Away Mode and the IP. Your existing route is unchanged.");
                 });
             }
-        }, "orion-away-check").start();
+        }, "juno-away-check").start();
     }
 
     private void flushWaitingJobs(PrivateSync host, int generation) {
@@ -2565,7 +2565,7 @@ public final class MainActivity extends Activity {
                     var prefs = DeskData.prefs(this);
                     if (!prefs.contains("awayHost")) { handoffMessage("Couldn’t confirm delivery. Check Mac jobs and your connection."); return; }
                     new AlertDialog.Builder(this).setTitle("Delivery unconfirmed")
-                        .setMessage("Retry for up to one hour while Orion is open on your phone? A late job can run as soon as your Mac reconnects.")
+                        .setMessage("Retry for up to one hour while Juno is open on your phone? A late job can run as soon as your Mac reconnects.")
                         .setNegativeButton("Cancel", null).setPositiveButton("Retry automatically", (dialog, which) -> {
                             if (generation != accountGeneration) return;
                             var waiting = new java.util.HashSet<>(prefs.getStringSet("waitingJobs", java.util.Collections.emptySet()));
@@ -2577,11 +2577,11 @@ public final class MainActivity extends Activity {
                             if (app != null) put(job, "app", app);
                             waiting.add(job.toString());
                             prefs.edit().putStringSet("waitingJobs", waiting).apply();
-                            handoffMessage("Saved on phone. Keep Orion open to retry.");
+                            handoffMessage("Saved on phone. Keep Juno open to retry.");
                         }).show();
                 });
             }
-        }, "orion-send-mac-job").start();
+        }, "juno-send-mac-job").start();
     }
 
     private void showHandoff() {
@@ -2600,7 +2600,7 @@ public final class MainActivity extends Activity {
         addButton(content, "Export handoff file", true, () -> {
             handoffMood = mood.isChecked();
             startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json")
-                .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE, "orion.json"), 11);
+                .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE, "juno.json"), 11);
             dialog.dismiss();
         });
         addButton(content, "Import edits", false, () -> {
@@ -2644,7 +2644,7 @@ public final class MainActivity extends Activity {
         if (new java.io.File(getFilesDir(), "handoff-before-update.json").exists()) {
             addButton(content, "Export pre-update recovery copy", false, () -> {
                 startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json")
-                    .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE, "orion-recovery.json"), 15);
+                    .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE, "juno-recovery.json"), 15);
                 dialog.dismiss();
             });
         }
@@ -3122,7 +3122,7 @@ public final class MainActivity extends Activity {
         voicePanel.addView(voiceHeader);
         var voiceCopy = column();
         voiceHeader.addView(voiceCopy, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView status = addText(voiceCopy, microphoneTest ? "Try saying “Hey Orion, open my notes.”" :
+        TextView status = addText(voiceCopy, microphoneTest ? "Try saying “Hey Juno, open my notes.”" :
             "Tap Speak, then ask a question.", 15, CORE_LIGHT, true);
         var core = addAssistantCore(voiceHeader);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -3141,7 +3141,7 @@ public final class MainActivity extends Activity {
         LinearLayout composer = card(content, Color.WHITE);
         EditText question = field(composer, "Ask about your plan", prompt);
         question.setHint(R.string.assistant_hint);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(microphoneTest ? "Microphone test" : "Orion").setView(scroll(content))
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(microphoneTest ? "Microphone test" : "Juno").setView(scroll(content))
             .setNegativeButton("Close", null).create();
         LinearLayout answer = card(content, Color.WHITE);
         answer.setVisibility(View.GONE);
@@ -3307,7 +3307,7 @@ public final class MainActivity extends Activity {
                 } else microphone.start(local, this);
             } else if (getPreferences(MODE_PRIVATE).getBoolean("micPermissionAsked", false)
                 && !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)) {
-                failed("Microphone access is off. Allow it in Android Settings → Apps → Orion → Permissions, or use the phone speech screen.");
+                failed("Microphone access is off. Allow it in Android Settings → Apps → Juno → Permissions, or use the phone speech screen.");
             } else {
                 status("Allow microphone access to speak here.");
                 getPreferences(MODE_PRIVATE).edit().putBoolean("micPermissionAsked", true).apply();
@@ -3642,7 +3642,7 @@ public final class MainActivity extends Activity {
                         status = "Queued on your Mac. Check Mac jobs for the result.";
                     } else {
                         status = host.navigate(action, sent) ? "Sent to the active Mac window."
-                            : "Check Accessibility for Orion and the active window. Tab commands need a supported browser.";
+                            : "Check Accessibility for Juno and the active window. Tab commands need a supported browser.";
                     }
                 } catch (Exception e) {
                     status = "Couldn’t confirm that action. Check your Mac and Tailscale connection.";
@@ -3652,7 +3652,7 @@ public final class MainActivity extends Activity {
                     if (generation == accountGeneration && !isDestroyed() && dialog.isShowing())
                         turn(new AssistantReply(reply, null, null), spoken);
                 });
-            }, "orion-away-voice").start();
+            }, "juno-away-voice").start();
             return true;
         }
 
@@ -3666,7 +3666,7 @@ public final class MainActivity extends Activity {
             if (text.matches("schedule (?:a )?(?:mac plan brief|plan brief on (?:my |the )?mac)")) {
                 dialog.dismiss();
                 if (DeskData.prefs(MainActivity.this).contains("privateSyncToken")) scheduleMacJob(null);
-                else handoffMessage("Pair with Orion before scheduling jobs on your Mac.");
+                else handoffMessage("Pair with Juno before scheduling jobs on your Mac.");
                 return true;
             }
             var appJob = java.util.regex.Pattern
@@ -3816,7 +3816,7 @@ public final class MainActivity extends Activity {
             chatButton.setText(chat ? "End chat" : "Start chat");
             turn(new AssistantReply(chat
                 ? (hindi ? "हाँ, बोलो। चैट के मैसेज जेमिनी को जाते हैं। तुम्हारे सेव किए हुए प्लान और नोट्स यहीं रहते हैं।"
-                         : "Chat messages go to Gemini. Saved plans and notes stay in Orion.")
+                         : "Chat messages go to Gemini. Saved plans and notes stay in Juno.")
                 : "Chat ended. You can still ask me about your plans.", null, null), spoken);
         }
 
@@ -4196,7 +4196,7 @@ public final class MainActivity extends Activity {
     private void fileMemoryNote(String folder) {
         LinearLayout form = dialogBody();
         var destination = field(form, "Folder, e.g. Plans / Hackathon", folder == null ? "" : folder.replace("/", " / "));
-        var text = field(form, "What should Orion remember?", "");
+        var text = field(form, "What should Juno remember?", "");
         var dialog = formDialog("File a note", form);
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
             if (!required(destination) || !required(text)) return;
@@ -4247,7 +4247,7 @@ public final class MainActivity extends Activity {
 
     private void showGeminiSetup() {
         LinearLayout content = dialogBody();
-        addText(content, "Connect Gemini for web research and brainstorming in Orion. Those requests send your question to Google. Your saved work, notes, calendar and microphone audio stay outside the request.", 16, INK, false);
+        addText(content, "Connect Gemini for web research and brainstorming in Juno. Those requests send your question to Google. Your saved work, notes, calendar and microphone audio stay outside the request.", 16, INK, false);
         EditText key = field(content, "Gemini API key", "");
         key.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
         var prefs = DeskData.prefs(this);
@@ -4278,7 +4278,7 @@ public final class MainActivity extends Activity {
 
     private void showResearchSetup() {
         LinearLayout content = dialogBody();
-        addText(content, "Connect a private Orion research server. Your research question and recent web context go to that server, which searches through the OpenAI API.", 16, INK, false);
+        addText(content, "Connect a private Juno research server. Your research question and recent web context go to that server, which searches through the OpenAI API.", 16, INK, false);
         addText(content, "Your microphone audio, calendar, check-ins, and saved notes stay outside research requests.", 15, MUTED, false);
         EditText endpoint = field(content, "HTTPS endpoint ending in /research",
             getPreferences(MODE_PRIVATE).getString("researchEndpoint", ""));
@@ -4287,7 +4287,7 @@ public final class MainActivity extends Activity {
         token.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
         AlertDialog dialog = formDialog("Research setup", content);
         addButton(content, "Open server setup guide", false, () -> launch(new Intent(Intent.ACTION_VIEW,
-            Uri.parse("https://github.com/jaitak2121-spec/Orion#web-research-setup"))));
+            Uri.parse("https://github.com/jaitak2121-spec/Juno#web-research-setup"))));
         if (!value(endpoint).isEmpty()) addButton(content, "Disconnect research", false, () -> {
             ResearchClient.clear(this);
             dialog.dismiss();
@@ -4536,7 +4536,7 @@ public final class MainActivity extends Activity {
             dialog.dismiss();
             syncAccount();
         });
-        addText(content, "In Away Mode, use Talk to Orion. Say “Scroll down on my Mac”, “Next tab on my Mac” or “Open Calculator on my Mac”. These run without another confirmation.", 14, MUTED, false);
+        addText(content, "In Away Mode, use Talk to Juno. Say “Scroll down on my Mac”, “Next tab on my Mac” or “Open Calculator on my Mac”. These run without another confirmation.", 14, MUTED, false);
         int pending = sync.getStringSet("waitingJobs", java.util.Collections.emptySet()).size();
         if (pending > 0) addButton(content, "Cancel phone retries (" + pending + ")", false, () -> {
             accountGeneration++;

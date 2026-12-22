@@ -24,7 +24,7 @@ final class FaceSample: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
         let output = AVCaptureVideoDataOutput()
         guard session.canAddOutput(output) else { return nil }
         session.addOutput(output)
-        output.setSampleBufferDelegate(self, queue: DispatchQueue(label: "orion.face"))
+        output.setSampleBufferDelegate(self, queue: DispatchQueue(label: "juno.face"))
         session.startRunning()
         defer { session.stopRunning() }
         guard ready.wait(timeout: .now() + 5) == .success else { return nil }

@@ -1,23 +1,23 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-    <key>CFBundleName</key><string>Orion</string>
-    <key>CFBundleDisplayName</key><string>Orion</string>
+    <key>CFBundleName</key><string>Juno</string>
+    <key>CFBundleDisplayName</key><string>Juno</string>
     <key>CFBundleIdentifier</key><string>app.opportunitydesk.voice</string>
     <key>CFBundleExecutable</key><string>DeskAssistant</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>0.11.0</string>
-    <key>CFBundleVersion</key><string>52</string>
+    <key>CFBundleShortVersionString</key><string>0.12.0</string>
+    <key>CFBundleVersion</key><string>53</string>
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>NSHighResolutionCapable</key><true/>
-    <key>NSCameraUsageDescription</key><string>Orion checks one face locally when you choose to register or recognize someone. Photos are not saved.</string>
-    <key>NSMicrophoneUsageDescription</key><string>Orion uses the microphone for voice commands and, when enabled, to detect the wake phrase while the app is open.</string>
-    <key>NSSpeechRecognitionUsageDescription</key><string>Orion turns spoken commands into text. Apple’s service may be used if you enable it in Voice setup.</string>
-    <key>NSCalendarsUsageDescription</key><string>Orion reads your calendar to summarize your schedule and find free focus time.</string>
-    <key>NSCalendarsFullAccessUsageDescription</key><string>Orion reads your calendar to summarize your schedule and find free focus time.</string>
-    <key>NSCalendarsWriteOnlyAccessUsageDescription</key><string>Orion can add an event to your default calendar after you review and confirm it.</string>
+    <key>NSCameraUsageDescription</key><string>Juno checks one face locally when you choose to register or recognize someone. Photos are not saved.</string>
+    <key>NSMicrophoneUsageDescription</key><string>Juno uses the microphone for voice commands and, when enabled, to detect the wake phrase while the app is open.</string>
+    <key>NSSpeechRecognitionUsageDescription</key><string>Juno turns spoken commands into text. Apple’s service may be used if you enable it in Voice setup.</string>
+    <key>NSCalendarsUsageDescription</key><string>Juno reads your calendar to summarize your schedule and find free focus time.</string>
+    <key>NSCalendarsFullAccessUsageDescription</key><string>Juno reads your calendar to summarize your schedule and find free focus time.</string>
+    <key>NSCalendarsWriteOnlyAccessUsageDescription</key><string>Juno can add an event to your default calendar after you review and confirm it.</string>
     <key>CFBundleURLTypes</key><array><dict>
         <key>CFBundleURLName</key><string>app.opportunitydesk.voice.listen</string>
-        <key>CFBundleURLSchemes</key><array><string>orion-mac</string><string>opportunitydesk-mac</string></array>
+        <key>CFBundleURLSchemes</key><array><string>juno-mac</string><string>orion-mac</string><string>opportunitydesk-mac</string></array>
     </dict></array>
 </dict></plist>

@@ -332,8 +332,8 @@ enum VoiceIntent: Equatable {
             An answer such as “Yes, go ahead and put that on my calendar” is saveEvent.
             “Don't add it” is cancel. Other output fields are unused and must be empty or zero.
             """ : """
-            Interpret what the user wants Orion to do. The input is a spoken transcript, which can be conversational,
-            English, Hindi, or Hinglish. “Orion”, “Hey Orion”, and similar greetings can precede a request.
+            Interpret what the user wants Juno to do. The input is a spoken transcript, which can be conversational,
+            English, Hindi, or Hinglish. “Juno”, “Hey Juno”, and similar greetings can precede a request.
             Detect one clear request and return its action identifier and detail. Do not carry out any action yourself.
             today or week for seeing the existing schedule, workload for finding priorities, progress for progress,
             plan for adding or outlining work, note for saving what they ask to remember, readNotes for retrieving notes,
@@ -422,7 +422,7 @@ enum GeminiAdvice {
         kSecAttrAccount as String: "api-key"
     ]
     private static let instructions = """
-        You are Orion, a helpful personal assistant. Mirror the latest message. For spoken Hindi or Romanized Hinglish, write Hindi words in Devanagari and keep English words in English. Switch back for English. Match the user's language, including casual Hindi
+        You are Juno, a helpful personal assistant. Mirror the latest message. For spoken Hindi or Romanized Hinglish, write Hindi words in Devanagari and keep English words in English. Switch back for English. Match the user's language, including casual Hindi
         and Hinglish. Speak naturally, usually in one to three sentences. If a name, deadline, or other important detail is missing, ask a focused
         follow-up before giving a specific plan. You cannot see their screen or calendar, browse the web,
         save anything, or execute actions. Never claim that you did. Do not invent deadlines or availability.
@@ -478,7 +478,7 @@ enum GeminiAdvice {
     }
 
     static func question(in speech: String) -> String? {
-        guard let prefix = speech.range(of: #"(?i)^\s*(?:(?:(?:hey\s+)?orion)[,\s]+)?ask\s+gemini\b[\s,:.!?]*"#,
+        guard let prefix = speech.range(of: #"(?i)^\s*(?:(?:(?:hey\s+)?juno)[,\s]+)?ask\s+gemini\b[\s,:.!?]*"#,
                                         options: .regularExpression) else { return nil }
         return speech[prefix.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
     }

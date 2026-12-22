@@ -14,7 +14,7 @@ record AssistantCommand(Kind kind, int minutes, int mood, int energy) {
     private static final Pattern NOTE = Pattern.compile("(?is)^(?:remember(?: this)?|save (?:a )?note|take a note|note this|नोट कर लो|note kar lo)(?:\\s*[:;,]\\s*|\\s+)(.*)$");
     private static final Pattern NOTE_SEARCH = Pattern.compile("(?is)^(?:find (?:my )?notes (?:about|for)|(?:search|look up) (?:my )?notes(?: (?:for|about))?|नोट ढूँढो|नोट ढूंढो|note (?:dhundo|dhoondo))(?:(?:\\s*[:;,]\\s*|\\s+)(.*?))?[.!?।]*$");
     private static final Pattern GOAL = Pattern.compile("(?is)^(?:set|add|create) (?:a |my )?goal(?:\\s*:\\s*|\\s+to\\s+)(.+)$");
-    private static final Pattern GREETING = Pattern.compile("(?i)^(?:hey[, ]+bro|(?:(?:hey|हे)[, ]+)?(?:orion|oriyan|ओरियन|ओरायन|ओरिऑन))(?:[,.:!? ]+|$)");
+    private static final Pattern GREETING = Pattern.compile("(?i)^(?:hey[, ]+bro|(?:(?:hey|हे)[, ]+)?(?:juno|juneau|जूनो|जुनो|जूनौ))(?:[,.:!? ]+|$)");
     private static final Pattern CAPTURE = Pattern.compile("(?i)^(?:i (?:just )?found|capture) (?:a |an |this )?(hackathon|internship|scholarship|opportunity)(?=$|[ :,.!?])[ :,.!?]*(.*)$");
     private static final Pattern DEADLINE_CHANGE = Pattern.compile("^(?:(?:my |the )?(?:(hackathon|internship|scholarship|opportunity) )?)deadline (?:moved to|is now) (.+)$");
     private static final Pattern PROTECTED_DAY = Pattern.compile("^(?:un)?protect (today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday)$");

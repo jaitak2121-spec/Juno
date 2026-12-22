@@ -1,4 +1,4 @@
-"""Orion's single-account sync host. Runs on the Mac's private network."""
+"""Juno's single-account sync host. Runs on the Mac's private network."""
 import argparse
 import hashlib
 import hmac
@@ -264,13 +264,13 @@ def serve(root, host, port, planner=None, away=False):
         if host != tailscale_ip():
             raise ValueError("Use the active Tailscale interface.")
     elif not any(address in ipaddress.IPv4Network(network) for network in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")):
-        raise ValueError("Orion requires a private network address.")
+        raise ValueError("Juno requires a private network address.")
     os.umask(0o077)
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     key, cert = root / "tls.key", root / "tls.crt"
     if not key.exists() or not cert.exists():
         subprocess.run(["/usr/bin/openssl", "req", "-new", "-newkey", "rsa:2048", "-x509", "-sha256", "-nodes",
-                        "-days", "3650", "-subj", "/CN=Orion Private Sync", "-keyout", str(key), "-out", str(cert)],
+                        "-days", "3650", "-subj", "/CN=Juno Private Sync", "-keyout", str(key), "-out", str(cert)],
                        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     token_path = root / "account-token.json"
     token = read(token_path, {}).get("token") or secrets.token_urlsafe(32)

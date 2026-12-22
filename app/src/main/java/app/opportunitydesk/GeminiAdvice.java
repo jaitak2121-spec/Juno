@@ -12,9 +12,9 @@ import org.json.JSONObject;
 final class GeminiAdvice {
     static final String SECRET = "gemini";
     private static final Pattern PREFIX = Pattern.compile(
-        "^\\s*(?:(?:hey\\s+)?orion[,\\s]+)?ask\\s+gemini\\b[\\s,:.!?]*", Pattern.CASE_INSENSITIVE);
+        "^\\s*(?:(?:hey\\s+)?juno[,\\s]+)?ask\\s+gemini\\b[\\s,:.!?]*", Pattern.CASE_INSENSITIVE);
     private static final String ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/";
-    private static final String INSTRUCTIONS = "You are Orion, a helpful personal assistant. Mirror the latest message. For spoken Hindi or Romanized Hinglish, write Hindi words in Devanagari and keep English words in English. Switch back for English. Reply naturally in the user’s language, "
+    private static final String INSTRUCTIONS = "You are Juno, a helpful personal assistant. Mirror the latest message. For spoken Hindi or Romanized Hinglish, write Hindi words in Devanagari and keep English words in English. Switch back for English. Reply naturally in the user’s language, "
         + "including casual Hindi or Hinglish. Be concise and practical. If a name, deadline, or other important detail is "
         + "missing, ask a focused follow-up before giving a specific plan. You cannot see their screen or calendar, "
         + "browse the web, save anything, or execute actions. Never claim that you did. Do not invent deadlines or availability.";

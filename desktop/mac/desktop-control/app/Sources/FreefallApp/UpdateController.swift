@@ -94,9 +94,9 @@ final class UpdateController: NSObject {
         switch phase {
         case .idle: return "Check for Updates…"
         case .checking: return "Checking for Updates…"
-        case .available(let o): return "Download Orion \(o.version)…"
-        case .downloading(let o, let pct): return "Downloading Orion \(o.version)… \(pct)%"
-        case .ready(let o, _): return "Restart to Install Orion \(o.version)…"
+        case .available(let o): return "Download Juno \(o.version)…"
+        case .downloading(let o, let pct): return "Downloading Juno \(o.version)… \(pct)%"
+        case .ready(let o, _): return "Restart to Install Juno \(o.version)…"
         case .installing: return "Installing…"
         }
     }
@@ -151,7 +151,7 @@ final class UpdateController: NSObject {
         case .notifyOnly:
             if case .available(let o) = outcome {
                 phase = .available(o)
-                state.updateNote = "Orion \(o.version) is available (you have \(o.current))."
+                state.updateNote = "Juno \(o.version) is available (you have \(o.current))."
             }
         case .tellUser(let words):
             switch outcome {
@@ -166,14 +166,14 @@ final class UpdateController: NSObject {
 
     func askToDownload(_ o: UpdateCheck.Offer) {
         state.updateNote = nil
-        let a = alert("Orion \(o.version) is available (you have \(o.current)). Download?",
+        let a = alert("Juno \(o.version) is available (you have \(o.current)). Download?",
                       "\(ByteCountFormatter.string(fromByteCount: o.asset.size, countStyle: .file)) from GitHub. "
-                      + "Orion checks its signature before anything is installed.",
+                      + "Juno checks its signature before anything is installed.",
                       buttons: ["Download", "Later", "Release notes"])
         switch a {
         case .alertFirstButtonReturn: download(o)
         case .alertThirdButtonReturn: if let u = o.notesURL { NSWorkspace.shared.open(u) }
-        default: break  // Later: stays in the menu as "Download Orion X…"
+        default: break  // Later: stays in the menu as "Download Juno X…"
         }
     }
 
@@ -217,7 +217,7 @@ final class UpdateController: NSObject {
     }
 
     func askToRestart(_ o: UpdateCheck.Offer, _ s: UpdateInstaller.Staged) {
-        var info = "Orion \(o.version) is downloaded and verified. Orion quits and opens again."
+        var info = "Juno \(o.version) is downloaded and verified. Juno quits and opens again."
         if let note = s.note { info += "\n\n" + note }
         let a = alert("Ready. Restart and install?", info, buttons: ["Restart", "Later"], safeDefault: 1)
         guard a == .alertFirstButtonReturn else { return }
@@ -230,7 +230,7 @@ final class UpdateController: NSObject {
 
     func install(_ s: UpdateInstaller.Staged) {
         guard !appURL.path.contains("/AppTranslocation/") else {
-            return fail("macOS is running Orion from a temporary copy. Move Orion to Applications, open it "
+            return fail("macOS is running Juno from a temporary copy. Move Juno to Applications, open it "
                         + "from there, then check again.", releases: nil)
         }
         phase = .installing
@@ -269,8 +269,8 @@ final class UpdateController: NSObject {
 
     func askToRollback() {
         guard let old = installer.rollbackVersion else { return }
-        let a = alert("Go back to Orion \(old)?",
-                      "Orion \(current)'s brain did not start twice in a row. Going back restores the version you "
+        let a = alert("Go back to Juno \(old)?",
+                      "Juno \(current)'s brain did not start twice in a row. Going back restores the version you "
                       + "had before the update.", buttons: ["Go back to \(old)", "Keep \(current)"], safeDefault: 1)
         guard a == .alertFirstButtonReturn else { return }
         if case .waitForTask(let why) = UpdateCheck.installGate(taskRunning: taskRunning) { return tell(why, releases: nil) }
@@ -288,7 +288,7 @@ final class UpdateController: NSObject {
     // MARK: - Words
 
     func fail(_ words: String, releases: URL?) {
-        if alert("Orion could not update", words, buttons: releases == nil ? ["OK"] : ["OK", "View releases"])
+        if alert("Juno could not update", words, buttons: releases == nil ? ["OK"] : ["OK", "View releases"])
             == .alertSecondButtonReturn, let releases {
             NSWorkspace.shared.open(releases)
         }

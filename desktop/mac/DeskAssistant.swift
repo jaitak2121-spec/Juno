@@ -95,6 +95,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
     private var pending: (String, Date)?
     private var ownerContext: LAContext?
     private var ownerRequest: UUID?
+    private var enrollmentAttempts = 0
     private var ownerSamples: [[Double]]?
     private var enrollingGuest: String?
     private var enrollmentWaitingForFocus = false
@@ -171,7 +172,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
     private let updateTitle = NSTextField(labelWithString: "")
     private let updateBanner = NSView()
     private lazy var listen = NSButton(title: "Start listening", target: self, action: #selector(toggleListening))
-    private lazy var sleepButton = NSButton(title: "Sleep Orion", target: self, action: #selector(toggleAssistantSleep))
+    private lazy var sleepButton = NSButton(title: "Sleep Juno", target: self, action: #selector(toggleAssistantSleep))
     private let railInk = NSColor(srgbRed: 0.065, green: 0.05, blue: 0.11, alpha: 1)
     private let railTint = NSColor(srgbRed: 0.79, green: 0.69, blue: 1, alpha: 1)
 
@@ -191,15 +192,15 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         workspace.addObserver(self, selector: #selector(resumeWake), name: NSWorkspace.didWakeNotification, object: nil)
         buildWindow()
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.image = NSImage(systemSymbolName: "waveform.circle", accessibilityDescription: "Orion")
+        item.button?.image = NSImage(systemSymbolName: "waveform.circle", accessibilityDescription: "Juno")
         let menu = NSMenu()
-        for (title, action) in [("Open Orion", #selector(openFromMenu)), ("Away Mode…", #selector(showAwayMode)), ("Start listening", #selector(listenFromMenu)), ("Sleep Orion", #selector(sleepFromMenu))] {
+        for (title, action) in [("Open Juno", #selector(openFromMenu)), ("Away Mode…", #selector(showAwayMode)), ("Start listening", #selector(listenFromMenu)), ("Sleep Juno", #selector(sleepFromMenu))] {
             let row = NSMenuItem(title: title, action: action, keyEquivalent: "")
             row.target = self
             menu.addItem(row)
         }
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Quit Orion", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(withTitle: "Quit Juno", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         item.menu = menu
         statusItem = item
         NotificationCenter.default.addObserver(self, selector: #selector(calendarChanged(_:)),
@@ -347,7 +348,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
 
     func verifyWindow(snapshot: String? = nil, phase: AssistantPhase = .standby) -> Bool {
         buildWindow()
-        guard let window, let content = window.contentView, window.title == "Orion", listen.title == "Start listening" else {
+        guard let window, let content = window.contentView, window.title == "Juno", listen.title == "Start listening" else {
             return false
         }
         for voicePhase in AssistantPhase.allCases {
@@ -390,14 +391,14 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         sleepAssistant()
         return scheduledJobs.first?.result?.contains("Second test task") == true &&
             scheduledJobs.last?.result == nil && jobsTimer != nil &&
-            phaseLabel.stringValue == "Sleeping" && sleepButton.title == "Wake Orion"
+            phaseLabel.stringValue == "Sleeping" && sleepButton.title == "Wake Juno"
     }
 
     private func buildWindow() {
         guard window == nil else { return }
         let frame = NSRect(x: 0, y: 0, width: 1150, height: 720)
         let window = DeskWindow(contentRect: frame, styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-        window.title = "Orion"
+        window.title = "Juno"
         window.contentMinSize = NSSize(width: 900, height: 595)
         window.appearance = NSAppearance(named: .darkAqua)
         window.isReleasedWhenClosed = false
@@ -407,7 +408,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         sidebar.wantsLayer = true
         sidebar.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(sidebar)
-        let title = NSTextField(labelWithString: "Orion")
+        let title = NSTextField(labelWithString: "Juno")
         title.font = .systemFont(ofSize: 24, weight: .semibold)
         title.textColor = .white
         let brandIcon = NSImageView(image: NSImage(systemSymbolName: "waveform.circle.fill", accessibilityDescription: nil) ?? NSImage())
@@ -460,7 +461,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         attach.imagePosition = .imageLeading
         let freefall = NSButton(title: "Desktop voice control", target: self, action: #selector(openFreefall))
         freefall.image = NSImage(systemSymbolName: "cursorarrow.rays", accessibilityDescription: nil)
-        freefall.toolTip = "Open Orion Desktop Control for push-to-talk and Mac app control."
+        freefall.toolTip = "Open Juno Desktop Control for push-to-talk and Mac app control."
         jobsButton.image = NSImage(systemSymbolName: "clock.arrow.circlepath", accessibilityDescription: nil)
         geminiButton.image = NSImage(systemSymbolName: "sparkles", accessibilityDescription: nil)
         sleepButton.image = NSImage(systemSymbolName: "moon", accessibilityDescription: nil)
@@ -585,11 +586,11 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         let responseHeader = NSTextField(labelWithString: "Conversation")
         responseHeader.font = .systemFont(ofSize: 15, weight: .semibold)
         quietToggle.state = quietMode ? .on : .off
-        chatButton.toolTip = "Start a Gemini conversation. Your saved plans and notes stay in Orion."
+        chatButton.toolTip = "Start a Gemini conversation. Your saved plans and notes stay in Juno."
         let conversationBar = NSStackView(views: [responseHeader, NSView(), chatButton, quietToggle])
         conversationBar.alignment = .centerY
         desktopCommandField.placeholderString = "Type a task, reminder or question…"
-        desktopCommandField.setAccessibilityLabel("Message to Orion")
+        desktopCommandField.setAccessibilityLabel("Message to Juno")
         desktopCommandField.target = self
         desktopCommandField.action = #selector(runTypedDesktopCommand)
         desktopCommandField.font = .systemFont(ofSize: 14)
@@ -939,8 +940,8 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         case .speaking: symbol = "speaker.wave.2.fill"
         default: symbol = "waveform.circle"
         }
-        statusItem?.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Orion · \(phase.rawValue)")
-        statusItem?.button?.toolTip = "Orion · \(phase.rawValue) · \(detail)"
+        statusItem?.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Juno · \(phase.rawValue)")
+        statusItem?.button?.toolTip = "Juno · \(phase.rawValue) · \(detail)"
         phaseLabel.stringValue = assistantSleeping && phase == .standby ? "Sleeping" : phase.rawValue
         phaseLabel.textColor = phase.color
         phaseDot.contentTintColor = phase.color
@@ -976,7 +977,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
 
     @objc private func openFreefall() {
         guard AppNavigation.application(named: "freefall") != nil else {
-            setReply("Install Orion Desktop Control.app to use desktop voice control.")
+            setReply("Install Juno Desktop Control.app to use desktop voice control.")
             return
         }
         handle(.openApp("freefall"))
@@ -988,10 +989,10 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
 
     private func sleepAssistant() {
         assistantSleeping = true
-        sleepButton.title = "Wake Orion"
+        sleepButton.title = "Wake Juno"
         sleepButton.image = NSImage(systemSymbolName: "sun.max", accessibilityDescription: nil)
         stop("Conversation paused")
-        setReply("Orion is sleeping. Use Wake Orion or say “Orion” if wake by name is enabled.")
+        setReply("Juno is sleeping. Use Wake Juno or say “Juno” if wake by name is enabled.")
     }
 
     @objc private func changeAvailability(_ sender: NSButton) {
@@ -1003,7 +1004,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         if awayEnabled || settings.bool(forKey: "keepMacAvailable") {
             if availabilityActivity == nil {
                 availabilityActivity = ProcessInfo.processInfo.beginActivity(options: [.idleSystemSleepDisabled],
-                                                                             reason: "Keep Orion available")
+                                                                             reason: "Keep Juno available")
             }
         } else if let availabilityActivity {
             ProcessInfo.processInfo.endActivity(availabilityActivity)
@@ -1082,20 +1083,20 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         say(enabled ? "Quiet mode is on. Replies will appear here." : "Quiet mode is off. I’ll speak replies again.")
     }
 
-    private func scrollPage(up: Bool, inOrion: Bool) {
-        if inOrion {
+    private func scrollPage(up: Bool, inJuno: Bool) {
+        if inJuno {
             if up { reply.pageUp(nil) } else { reply.pageDown(nil) }
             if active { beginTurn() }
             return
         }
         guard let app = screenSourceApp, !app.isTerminated else {
-            say("Open the app you want to scroll, then wake Orion. Say scroll down in Orion to scroll this reply.")
+            say("Open the app you want to scroll, then wake Juno. Say scroll down in Juno to scroll this reply.")
             return
         }
         guard AXIsProcessTrusted(),
               let press = AppNavigation.pageKey(up: up, down: true),
               let release = AppNavigation.pageKey(up: up, down: false) else {
-            say("To scroll another app, allow Orion under Privacy & Security → Accessibility.")
+            say("To scroll another app, allow Juno under Privacy & Security → Accessibility.")
             return
         }
         let pid = app.processIdentifier
@@ -1167,7 +1168,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
 
     private func refreshGeminiChatButton() {
         chatButton.title = geminiChat ? "End chat" : "Start chat"
-        desktopCommandField.placeholderString = geminiChat ? "Talk with Orion…" : "Type a task, reminder or question…"
+        desktopCommandField.placeholderString = geminiChat ? "Talk with Juno…" : "Type a task, reminder or question…"
     }
 
     private var scheduledJobs: [ScheduledJob] {
@@ -1196,7 +1197,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         let alert = NSAlert()
         alert.messageText = "Scheduled jobs"
         alert.informativeText = summary.isEmpty ? "Queue a plan brief or Gemini research for later." : String(summary.prefix(1_800))
-        let keepAwake = NSButton(checkboxWithTitle: "Keep this Mac available while Orion is open", target: self,
+        let keepAwake = NSButton(checkboxWithTitle: "Keep this Mac available while Juno is open", target: self,
                                 action: #selector(changeAvailability(_:)))
         keepAwake.state = settings.bool(forKey: "keepMacAvailable") ? .on : .off
         keepAwake.toolTip = "Prevents idle system sleep. The display can still turn off."
@@ -1224,7 +1225,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
 
         let form = NSAlert()
         form.messageText = "Schedule a job"
-        form.informativeText = "Orion runs the job while it is open and the Mac is awake. Jobs due during sleep run after wake. Research sends your question to Gemini at the scheduled time."
+        form.informativeText = "Juno runs the job while it is open and the Mac is awake. Jobs due during sleep run after wake. Research sends your question to Gemini at the scheduled time."
         let time = NSDatePicker()
         time.datePickerElements = [.yearMonthDay, .hourMinute]
         time.dateValue = Date().addingTimeInterval(3600)
@@ -1338,11 +1339,11 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         }
         guard let app, !app.isTerminated, let name = app.localizedName,
               app.processIdentifier != ProcessInfo.processInfo.processIdentifier else {
-            say("Open the app with that button, then wake Orion.")
+            say("Open the app with that button, then wake Juno.")
             return
         }
         guard AXIsProcessTrusted() else {
-            say("Allow Orion in Privacy & Security, under Accessibility, to press buttons in other apps.")
+            say("Allow Juno in Privacy & Security, under Accessibility, to press buttons in other apps.")
             return
         }
         guard let button = AppNavigation.button(named: label, in: app.processIdentifier) else {
@@ -1417,7 +1418,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         }
         guard choice == .alertFirstButtonReturn else { return }
         let panel = NSOpenPanel()
-        panel.message = "Choose an Orion handoff exported from Android."
+        panel.message = "Choose an Juno handoff exported from Android."
         panel.allowedContentTypes = [.json]
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
@@ -1425,7 +1426,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
             settings.set(url.path, forKey: "sharedPlan")
             setReply(plan.nextAction(now: Date(), calendar: .current) ?? "Plan attached. Ask me to review your progress.")
         } catch {
-            setReply("The selected file couldn’t be read as an Orion handoff.")
+            setReply("The selected file couldn’t be read as an Juno handoff.")
         }
     }
 
@@ -1460,9 +1461,9 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         let alert = NSAlert()
         let address = accountHost.code()?.components(separatedBy: "|").dropFirst().first
         alert.messageText = !awayEnabled ? "Away Mode" : (address == nil ? "Away Mode · connecting" : "Away Mode · ready")
-        let route = awayEnabled ? (address.map { "Mac address: " + $0 + ". On Android open Remote laptop → Use Away Mode." } ?? "Waiting for Tailscale. Check that it is connected. Orion retries automatically.") : "Switch private sync to Tailscale only. Leave Tailscale connected on both devices."
-        alert.informativeText = route + "\n\nKeeps the system awake while Orion runs, even on battery. Leave the lid open and connect power. The display can turn off. Screen control also needs Screen Sharing."
-        let login = NSButton(checkboxWithTitle: "Start Orion at login", target: nil, action: nil)
+        let route = awayEnabled ? (address.map { "Mac address: " + $0 + ". On Android open Remote laptop → Use Away Mode." } ?? "Waiting for Tailscale. Check that it is connected. Juno retries automatically.") : "Switch private sync to Tailscale only. Leave Tailscale connected on both devices."
+        alert.informativeText = route + "\n\nKeeps the system awake while Juno runs, even on battery. Leave the lid open and connect power. The display can turn off. Screen control also needs Screen Sharing."
+        let login = NSButton(checkboxWithTitle: "Start Juno at login", target: nil, action: nil)
         let registered = SMAppService.mainApp.status == .enabled || SMAppService.mainApp.status == .requiresApproval
         login.state = registered ? .on : .off
         login.sizeToFit()
@@ -1496,7 +1497,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         let alert = NSAlert()
         alert.messageText = "Private account sync"
         if let code = accountHost.code() {
-            alert.informativeText = "On Android, open Connect phone / laptop → Private account sync and paste this pairing code. Keep Orion open and connect both devices to the same private network."
+            alert.informativeText = "On Android, open Connect phone / laptop → Private account sync and paste this pairing code. Keep Juno open and connect both devices to the same private network."
             let field = NSTextField(string: code)
             field.isEditable = false
             field.isSelectable = true
@@ -1517,7 +1518,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
             default: break
             }
         } else {
-            alert.informativeText = "Run your Orion account on this Mac. The Android app can automatically sync work lists, goals, opportunities and focus progress on the same private network. Gemini, mood check-ins, voice data and notes are outside account sync."
+            alert.informativeText = "Run your Juno account on this Mac. The Android app can automatically sync work lists, goals, opportunities and focus progress on the same private network. Gemini, mood check-ins, voice data and notes are outside account sync."
             alert.addButton(withTitle: "Start private sync")
             alert.addButton(withTitle: "Cancel")
             if settings.bool(forKey: "privateSyncEnabled") { alert.addButton(withTitle: "Stop private sync") }
@@ -1754,7 +1755,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
             scanningImage = false
             showWindow()
             setPhase(.standby, "Screen recording permission needed")
-            setReply("Allow Orion under Privacy & Security → Screen & System Audio Recording, then try again. You can also use Scan image with a screenshot.")
+            setReply("Allow Juno under Privacy & Security → Screen & System Audio Recording, then try again. You can also use Scan image with a screenshot.")
             scheduleWake()
             return
         }
@@ -1803,7 +1804,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
             return
         }
         guard CGPreflightScreenCaptureAccess() else {
-            say("Enable screen recording for Orion in Privacy and Security, then ask me to read the post again.")
+            say("Enable screen recording for Juno in Privacy and Security, then ask me to read the post again.")
             return
         }
         pendingCalendarEvent = nil
@@ -2123,7 +2124,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
             setPhase(.standby, "Schedule check complete")
             let respond = spoken ? say : setReply
             guard allowed else {
-                respond("Orion needs Calendar access to check for conflicts. Allow access in System Settings to find time before the event.")
+                respond("Juno needs Calendar access to check for conflicts. Allow access in System Settings to find time before the event.")
                 return
             }
             let now = Date()
@@ -2195,7 +2196,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
             else {
                 let plan = sharedPlan()?.nextAction(now: Date(), calendar: .current)
                 let permission = hindi ? "शेड्यूल देखने के लिए System Settings में Calendar की अनुमति दे दो।"
-                    : "Allow Orion to access Calendars in System Settings."
+                    : "Allow Juno to access Calendars in System Settings."
                 message = permission + (plan.map { "\n" + $0 } ?? "")
             }
             var brief = message
@@ -2301,13 +2302,13 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         apple.state = settings.bool(forKey: "appleSpeechAllowed") ? .on : .off
         let vocal = NSButton(checkboxWithTitle: "Allow a Vocal Shortcut to start listening", target: nil, action: nil)
         vocal.state = settings.bool(forKey: "vocalShortcutAllowed") ? .on : .off
-        let localWake = NSButton(checkboxWithTitle: "Listen for Orion while the app is open", target: nil, action: nil)
+        let localWake = NSButton(checkboxWithTitle: "Listen for Juno while the app is open", target: nil, action: nil)
         localWake.state = settings.bool(forKey: "localWakeEnabled") ? .on : .off
         localWake.toolTip = "Uses the microphone in Standby to recognize the wake phrase on this Mac."
         let anyVoice = NSButton(checkboxWithTitle: "Any voice commands (disabled with saved people)", target: nil, action: nil)
         anyVoice.state = settings.bool(forKey: "anyVoiceEnabled") ? .on : .off
         if OwnerVoice.hasGuestProfiles { anyVoice.state = .off; anyVoice.isEnabled = false }
-        anyVoice.toolTip = "Anyone nearby can give commands while Orion is listening. Speech recognition stays on this Mac."
+        anyVoice.toolTip = "Anyone nearby can give commands while Juno is listening. Speech recognition stays on this Mac."
         let box = NSView(frame: NSRect(x: 0, y: 0, width: 385, height: 255))
         let stack = NSStackView(views: [name, NSTextField(labelWithString: "Speech language"), language, terms,
                                        shortcuts, apple, vocal, localWake, anyVoice])
@@ -2350,7 +2351,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
             requestWakeAccessIfNeeded()
         }
         if choice == .alertFirstButtonReturn {
-            setReply("Try saying “Hey Orion, open Calendar.” This test shows what I heard without running the command.")
+            setReply("Try saying “Hey Juno, open Calendar.” This test shows what I heard without running the command.")
             startListening(test: true)
         } else if choice.rawValue == NSApplication.ModalResponse.alertThirdButtonReturn.rawValue + 1 {
             showOwnerVoice()
@@ -2367,7 +2368,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         }
         let review = NSAlert()
         review.messageText = "Start a temporary voice session?"
-        review.informativeText = "Anyone near this Mac can give supported voice commands during this session. Speech recognition stays on this Mac. The session ends after 10 minutes, when you click Stop listening, or when Orion loses focus."
+        review.informativeText = "Anyone near this Mac can give supported voice commands during this session. Speech recognition stays on this Mac. The session ends after 10 minutes, when you click Stop listening, or when Juno loses focus."
         review.addButton(withTitle: "Authenticate and listen")
         review.addButton(withTitle: "Cancel")
         guard review.runModal() == .alertFirstButtonReturn else { return }
@@ -2392,7 +2393,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         let alert = NSAlert()
         alert.messageText = "Gemini setup"
         alert.informativeText = """
-            Connect Gemini for conversation, brainstorming and web research. Gemini receives the text of those requests. Your saved work, notes, calendar and microphone audio stay in Orion.
+            Connect Gemini for conversation, brainstorming and web research. Gemini receives the text of those requests. Your saved work, notes, calendar and microphone audio stay in Juno.
             """
         let key = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 340, height: 24))
         key.placeholderString = "Gemini API key"
@@ -2579,7 +2580,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         let name = settings.string(forKey: "preferredName") ?? ""
         let alert = NSAlert()
         alert.messageText = "Add your face to your owner voice?"
-        alert.informativeText = "Look at the camera alone. Orion will save a local face template for greetings and discard the image. This does not unlock your Mac."
+        alert.informativeText = "Look at the camera alone. Juno will save a local face template for greetings and discard the image. This does not unlock your Mac."
         alert.addButton(withTitle: "Skip")
         alert.addButton(withTitle: "Capture my face")
         guard alert.runModal() == .alertSecondButtonReturn else { scheduleWake(); return }
@@ -2599,17 +2600,18 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
             }
             do {
                 try OwnerVoice.store(profile.embeddings, name: name.isEmpty ? "friend" : name, face: face)
-                setReply("Owner voice and face saved. Say Orion, then ask Do you recognize me?")
+                setReply("Owner voice and face saved. Say Juno, then ask Do you recognize me?")
             } catch { setReply("Face could not be saved. Your voice is still enrolled.") }
         }
     }
 
     private func beginEnrollment(guest: String? = nil) {
+        enrollmentAttempts = 0
         ownerSamples = []
         enrollingGuest = guest
         let instruction = "Sample 1 of 3. Say a full sentence in your normal voice, such as “Help me plan my week and make time for my project.”"
         setReply(guest.map { "\($0), \(instruction)" } ?? instruction)
-        // macOS may return the authentication result before it returns focus to Orion.
+        // macOS may return the authentication result before it returns focus to Juno.
         enrollmentWaitingForFocus = true
         showWindow()
         startEnrollmentIfFocused()
@@ -2627,7 +2629,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         picker.addItems(withTitles: guests.map(\.name))
         let alert = NSAlert()
         alert.messageText = "People on this Mac"
-        alert.informativeText = "Anyone can chat. Saved faces and voices help Orion greet people by name. Private commands need an owner voice or Mac approval."
+        alert.informativeText = "Anyone can chat. Saved faces and voices help Juno greet people by name. Private commands need an owner voice or Mac approval."
         if !guests.isEmpty { alert.accessoryView = picker }
         alert.addButton(withTitle: "Register person")
         alert.buttons[0].isEnabled = OwnerVoice.installed && guests.count < 5
@@ -2636,11 +2638,11 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         let choice: NSApplication.ModalResponse = register ? .alertFirstButtonReturn : alert.runModal()
         if choice == .alertFirstButtonReturn {
             guard OwnerVoice.installed, guests.count < 5 else {
-                setReply("Install voice matching first or remove a profile. Orion supports five people."); return
+                setReply("Install voice matching first or remove a profile. Juno supports five people."); return
             }
             let add = NSAlert()
             add.messageText = "Register your face and voice?"
-            add.informativeText = "Only continue if you are the person being registered. Say three sentences, then look into the camera. Orion saves your name and matching data on this Mac, without photos or recordings. Remove them in Owner voice → People. This turns off Any voice commands and keeps private work restricted."
+            add.informativeText = "Only continue if you are the person being registered. Say three sentences, then look into the camera. Juno saves your name and matching data on this Mac, without photos or recordings. Remove them in Owner voice → People. This turns off Any voice commands and keeps private work restricted."
             let nameField = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
             nameField.placeholderString = "Your name"
             add.accessoryView = nameField
@@ -2690,7 +2692,12 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
                     return
                 }
                 guard let sample, enrolled.allSatisfy({ OwnerVoice.score($0, sample) >= OwnerVoice.threshold }) else {
-                    say("Try that sample again. Speak one full sentence in your normal voice.")
+                    if case .failure(.runtimeUnavailable) = result {
+                        stop("Voice checker unavailable")
+                        setReply("Reinstall Voice Matching before trying again.")
+                        return
+                    }
+                    say(sample == nil ? "I need a clearer sample. Try speaking a little closer." : "That sounded different. Try another sentence in the same voice.")
                     return
                 }
                 enrolled.append(sample)
@@ -2707,7 +2714,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
                         }) else { setReply("That voice matches an existing profile or the guest list is full."); return }
                         let check = NSAlert()
                         check.messageText = "Look at the camera, alone in the frame"
-                        check.informativeText = "Orion will check one image on this Mac. Cancel to discard all three voice samples."
+                        check.informativeText = "Juno will check one image on this Mac. Cancel to discard all three voice samples."
                         check.addButton(withTitle: "Cancel")
                         check.addButton(withTitle: "Capture now")
                         guard check.runModal() == .alertSecondButtonReturn else { return }
@@ -2880,7 +2887,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
     private func startListening(test: Bool = false, wakeResponse: Bool = false, wakeMessage: String = "Hmm?") {
         guard !active && !requestingPermission && verification == nil else { return }
         assistantSleeping = false
-        sleepButton.title = "Sleep Orion"
+        sleepButton.title = "Sleep Juno"
         sleepButton.image = NSImage(systemSymbolName: "moon", accessibilityDescription: nil)
         armWakeWork?.cancel()
         wakeListener.disarm()
@@ -2933,10 +2940,45 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         let input = audio.inputNode
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0 && format.channelCount > 0 else { stop("No microphone input is available."); return }
+        // Enrollment needs the actual voice, never a transcription or a command.
+        if let samples = ownerSamples {
+            guard enrollmentAttempts < 10 else {
+                stop("Enrollment paused")
+                setReply("No new profile saved. Try again in a quiet room, near the microphone.")
+                return
+            }
+            enrollmentAttempts += 1
+            let capture = VoiceCapture(rate: format.sampleRate)
+            let id = UUID()
+            turnID = id
+            voiceCapture = capture
+            input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in capture.append(buffer) }
+            installedTap = true
+            audio.prepare()
+            do { try audio.start() } catch { stop("Could not start the microphone."); return }
+            let label = samples.count == 3 ? "Verification" : "Sample " + String(samples.count + 1) + " of 3"
+            let end = ProcessInfo.processInfo.systemUptime + 8
+            setPhase(.listening, label + " · 8 seconds")
+            setReply(label + " — Speak one full sentence now. Wait for the next prompt.")
+            timeout = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] timer in
+                DispatchQueue.main.async {
+                    guard let self, self.turnID == id else { return }
+                    let left = Int(ceil(end - ProcessInfo.processInfo.systemUptime))
+                    if left > 0 {
+                        self.setPhase(.listening, label + " · " + String(left) + " seconds")
+                        return
+                    }
+                    self.stopCapture()
+                    guard self.canContinueVoice, self.ownerSamples != nil else { return }
+                    self.verifyTurn("", audio: capture)
+                }
+            }
+            return
+        }
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.requiresOnDeviceRecognition = offline
         request.shouldReportPartialResults = true
-        request.contextualStrings = ["Orion", "Hey Orion", "ओरियन", "confirm shortcut", "confirm focus", "start my day", "stop listening",
+        request.contextualStrings = ["Juno", "Hey Juno", "जूनो", "confirm shortcut", "confirm focus", "start my day", "stop listening",
                                      "plan this", "manage my work", "start my next task", "plan from screen",
                                      "I completed this task", "yes mark that task as complete", "undo completion",
                                      "read this LinkedIn post", "fit it into my schedule", "book that prep slot",
@@ -2991,9 +3033,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         timeout = Timer.scheduledTimer(withTimeInterval: capturingPlan ? 60 : 35, repeats: false) { [weak self] _ in
             DispatchQueue.main.async {
                 guard let self, self.turnID == id else { return }
-                if self.transcript.isEmpty, self.ownerSamples != nil {
-                    self.say("I didn’t hear that sample. Try again, or click Stop listening to end enrollment.")
-                } else if self.transcript.isEmpty { self.stop("No speech heard · microphone off") }
+                if self.transcript.isEmpty { self.stop("No speech heard · microphone off") }
                 else { self.finishTurn(self.transcript) }
             }
         }
@@ -3440,8 +3480,8 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         utteranceID = ObjectIdentifier(line)
         bilingual.stop()
         if speaker.isSpeaking { speaker.stopSpeaking(at: .immediate) }
-        canInterruptReply = active && !voiceTest && !requestingPermission &&
-            message.range(of: #"(?i)\b(?:orion|oriyan|wait)\b|ओरियन"#, options: .regularExpression) == nil
+        canInterruptReply = active && ownerSamples == nil && !voiceTest && !requestingPermission &&
+            message.range(of: #"(?i)\b(?:juno|juneau|wait)\b|जूनो"#, options: .regularExpression) == nil
         guard BilingualVoice.installed else { speaker.speak(line); return }
         setPhase(.thinking, "Preparing voice on this Mac")
         bilingual.speak(message, started: { [weak self] in
@@ -3472,7 +3512,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         DispatchQueue.main.async { [weak self] in
             guard let self, self.utteranceID == id else { return }
             if self.canInterruptReply {
-                self.setPhase(.speaking, "Say “Orion” or “wait” to interrupt")
+                self.setPhase(.speaking, "Say “Juno” or “wait” to interrupt")
                 self.interruptListener.arm()
             } else {
                 self.setPhase(.speaking, "Microphone paused during reply")
@@ -3651,12 +3691,12 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         switch command {
         case .stop:
             sleepAssistant()
-            if hindi { setReply("ठीक है, बातचीत रोक दी। फिर से शुरू करने के लिए Wake Orion दबाओ।") }
+            if hindi { setReply("ठीक है, बातचीत रोक दी। फिर से शुरू करने के लिए Wake Juno दबाओ।") }
         case .ready: say("Hmm?")
         case .quickControls: showQuickControls()
         case .scheduledJobs: showScheduledJobs()
         case .quietMode(let enabled): setQuietMode(enabled)
-        case .scroll(let up, let inOrion): scrollPage(up: up, inOrion: inOrion)
+        case .scroll(let up, let inJuno): scrollPage(up: up, inJuno: inJuno)
         case .pressButton(let label): previewButtonPress(label)
         case .confirmButtonPress: confirmButtonPress()
         case .help: say("Try start my day, start focus, continue my portfolio, review my progress, or open Calendar.")
@@ -3742,7 +3782,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
             }
             if Bundle(url: url)?.bundleIdentifier == Bundle.main.bundleIdentifier {
                 showWindow()
-                setReply("Orion is open.")
+                setReply("Juno is open.")
                 return
             }
             let inBackground = active && backgroundVoice
@@ -3899,7 +3939,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
             }
             let alert = NSAlert()
             alert.messageText = "Memory"
-            alert.informativeText = "Browse what Orion remembers. Each named plan has its own folder."
+            alert.informativeText = "Browse what Juno remembers. Each named plan has its own folder."
             alert.accessoryView = picker
             alert.addButton(withTitle: "Open folder")
             alert.addButton(withTitle: "Close")
@@ -3926,7 +3966,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         name.placeholderString = "Folder, e.g. Plans / Hackathon"
         name.setAccessibilityLabel("Memory folder")
         let note = NSTextField(string: "")
-        note.placeholderString = "What should Orion remember?"
+        note.placeholderString = "What should Juno remember?"
         note.setAccessibilityLabel("Memory note")
         let form = NSStackView(views: [name, note])
         form.orientation = .vertical
@@ -4108,8 +4148,8 @@ enum DeskAssistantApp {
         signal(SIGPIPE, SIG_IGN)
         if CommandLine.arguments.contains("--self-test") {
             precondition(DeskCommand.parse("Hey, bro, आज क्या करना है भाई?") == .today)
-            precondition(DeskCommand.parse("Hey Orion, update my plan") == .dictatePlan)
-            precondition(DeskCommand.planDraft("Hey Orion, update my plan: draft a demo, then apply") == "draft a demo\napply")
+            precondition(DeskCommand.parse("Hey Juno, update my plan") == .dictatePlan)
+            precondition(DeskCommand.planDraft("Hey Juno, update my plan: draft a demo, then apply") == "draft a demo\napply")
             precondition(DeskCommand.parse("Save plan") == .savePlan(share: false))
             precondition(DeskCommand.parse("Save and share plan") == .savePlan(share: true))
             precondition(DeskCommand.parse("Review plan") == .reviewPlan)
@@ -4117,7 +4157,7 @@ enum DeskAssistantApp {
             precondition(DeskCommand.parse("I completed COSMOTHON registration.") == .completeTask("COSMOTHON registration"))
             precondition(DeskCommand.parse("Mark register as done.") == .completeTask("register"))
             precondition(DeskCommand.parse("Undo completion") == .undoTaskCompletion)
-            precondition(DeskCommand.parse("Orion, open the Calculator app.") == .openApp("calculator"))
+            precondition(DeskCommand.parse("Juno, open the Calculator app.") == .openApp("calculator"))
             precondition(DeskCommand.parse("Please launch the app Safari.") == .openApp("safari"))
             precondition(DeskCommand.parse("Open the app") == .openApp(""))
             precondition(DeskCommand.parse("Click the Show Details button.") == .pressButton("Show Details"))
@@ -4125,20 +4165,24 @@ enum DeskAssistantApp {
             precondition(DeskCommand.parse("Confirm button press") == .confirmButtonPress)
             precondition(DeskCommand.parse("Don't click Cancel") == .unknown)
             precondition(DeskCommand.parse("Cancel plan") == .cancel)
-            precondition(DeskCommand.parse("Orion") == .ready)
-            precondition(DeskCommand.parse("Orion plan my week") == .week)
-            precondition(DeskCommand.parse("हे ओरियन, आज क्या करना है") == .today)
-            precondition(DeskCommand.parse("Hey Orion, plan my week") == .week)
-            precondition(WakeListener.matches("Hey, Orion"))
-            precondition(WakeListener.matches("Orion"))
-            precondition(WakeListener.matches("ओरियन"))
-            precondition(WakeListener.matches("Hey Orion."))
-            precondition(WakeListener.matches("Hey Oriyan"))
-            precondition(WakeListener.matches("हे ओरियन"))
-            precondition(WakeListener.matches("ओरायन"))
-            precondition(!WakeListener.matches("Orionis"))
+            precondition(DeskCommand.parse("Juno") == .ready)
+            precondition(DeskCommand.parse("Juno plan my week") == .week)
+            precondition(DeskCommand.parse("हे जूनो, आज क्या करना है") == .today)
+            precondition(DeskCommand.parse("Hey Juno, plan my week") == .week)
+            precondition(WakeListener.matches("Hey, Juno"))
+            precondition(WakeListener.matches("Juno"))
+            precondition(WakeListener.matches("जूनो"))
+            precondition(WakeListener.matches("Hey Juno."))
+            precondition(WakeListener.matches("Hey Juneau"))
+            precondition(WakeListener.matches("हे जूनो"))
+            precondition(WakeListener.matches("जुनो"))
+            precondition(!WakeListener.matches("Junior"))
+            precondition(!WakeListener.matches("you know"))
+            precondition(!WakeListener.matches("Bruno"))
+            precondition(WakeListener.interruptMatches("Juno!"))
+            precondition(DeskCommand.isVoiceURL(URL(string: "orion-mac://listen")!))
             precondition(!WakeListener.matches("Hey, good one"))
-            precondition(!WakeListener.matches("Orion works tomorrow"))
+            precondition(!WakeListener.matches("Juno works tomorrow"))
             precondition(DeskCommand.parse("Goodbye.") == .stop)
             precondition(DeskCommand.parse("Go to sleep.") == .stop)
             precondition(DeskCommand.parse("Could you look up COSMOTHON eligibility") == .web("COSMOTHON eligibility"))
@@ -4147,7 +4191,7 @@ enum DeskAssistantApp {
             precondition(DeskCommand.parse("Look up my notes about COSMOTHON") == .findNotes("COSMOTHON"))
             precondition(DeskCommand.parse("Look up my schedule") == .week)
             precondition(GeminiAdvice.brainstorming("Help me brainstorm a demo"))
-            precondition(GeminiAdvice.chatToggle("Orion, let’s chat") == true)
+            precondition(GeminiAdvice.chatToggle("Juno, let’s chat") == true)
             precondition(GeminiAdvice.chatToggle("End chat.") == false)
             precondition(GeminiAdvice.chatToggle("Remember this: let’s chat") == nil)
             precondition(DeskCommand.parse("Remember that I study best after lunch") == .remember("I study best after lunch"))
@@ -4156,7 +4200,7 @@ enum DeskAssistantApp {
             let searchFixture = Data(#"{"candidates":[{"content":{"parts":[{"text":"Results"}]},"groundingMetadata":{"groundingChunks":[{"web":{"uri":"https://example.org/event","title":"Organizer"}},{"web":{"uri":"file:///private","title":"Invalid"}}],"searchEntryPoint":{"renderedContent":"<div>Search suggestions</div>"}}}]}"#.utf8)
             let searchAnswer = try! GeminiAdvice.decodeSearch(searchFixture)
             precondition(searchAnswer.answer == "Results" && searchAnswer.sources.count == 1 && !searchAnswer.suggestions.isEmpty)
-            precondition(GeminiAdvice.question(in: "Orion, ask Gemini: Help with my plan") == "Help with my plan")
+            precondition(GeminiAdvice.question(in: "Juno, ask Gemini: Help with my plan") == "Help with my plan")
             precondition(GeminiAdvice.question(in: "What can I ask Gemini?") == nil)
             let geminiFixture = Data(#"{"candidates":[{"content":{"parts":[{"thought":true,"text":"internal"},{"text":"Which event?"}]}}]}"#.utf8)
             precondition((try? GeminiAdvice.decode(geminiFixture)) == "Which event?")
@@ -4184,7 +4228,7 @@ enum DeskAssistantApp {
             precondition(DeskCommand.playDhun("Kesariya").availableToGuest)
             precondition(!DeskCommand.savePlan(share: true).availableToGuest)
             precondition(!DeskCommand.shortcut("Focus").availableToGuest)
-            precondition(DeskCommand.parse("Hey Orion, play Kesariya by Arijit Singh on Dhun.") == .playDhun("Kesariya by Arijit Singh"))
+            precondition(DeskCommand.parse("Hey Juno, play Kesariya by Arijit Singh on Dhun.") == .playDhun("Kesariya by Arijit Singh"))
             precondition(DeskCommand.dhunPlaybackURL(song: "A+B & बारिश")?.absoluteString.contains("A%2BB%20%26") == true)
             precondition(DeskCommand.dhunPlaybackURL(song: "https://example.com") == nil)
             precondition(DeskCommand.casualHindi("अच्छा, week ka plan batao") == .week)
@@ -4194,21 +4238,21 @@ enum DeskAssistantApp {
                          == "report bhejni hai\nbag pack karna hai")
             let updateJSON = """
                 {"tag_name":"v0.10.0","draft":false,"prerelease":false,"assets":[
-                {"name":"Orion-Mac.zip","state":"uploaded",
-                "browser_download_url":"https://github.com/jaitak2121-spec/Orion/releases/download/v0.10.0/Orion-Mac.zip"}]}
+                {"name":"Juno-Mac.zip","state":"uploaded",
+                "browser_download_url":"https://github.com/jaitak2121-spec/Juno/releases/download/v0.10.0/Juno-Mac.zip"}]}
                 """
             func update(_ json: String, installed: String = "0.9.0") -> AppUpdate? {
                 try! AppUpdate.parse(Data(json.utf8), installed: installed)
             }
             precondition(update(updateJSON)?.version == "0.10.0")
             precondition(update(updateJSON, installed: "0.10.0") == nil)
-            precondition(update(updateJSON, installed: "0.11.0") == nil)
+            precondition(update(updateJSON, installed: "0.12.0") == nil)
             precondition(update(updateJSON.replacingOccurrences(of: "prerelease\":false", with: "prerelease\":true")) == nil)
             precondition(update(updateJSON.replacingOccurrences(of: "github.com", with: "example.com")) == nil)
-            precondition(update(updateJSON.replacingOccurrences(of: "Orion-Mac.zip", with: "other.zip")) == nil)
+            precondition(update(updateJSON.replacingOccurrences(of: "Juno-Mac.zip", with: "other.zip")) == nil)
             precondition(DeskCommand.parse("Hey, bro, open Safari") == .openApp("safari"))
-            precondition(DeskCommand.parse("Hey Orion, open Safari") == .openApp("safari"))
-            precondition(DeskCommand.parse("Hey Orion, plan my day") == .today)
+            precondition(DeskCommand.parse("Hey Juno, open Safari") == .openApp("safari"))
+            precondition(DeskCommand.parse("Hey Juno, plan my day") == .today)
             precondition(DeskCommand.parse("Hey, bro, plan my day") == .today)
             let reminderZone = TimeZone(identifier: "Asia/Kolkata")!
             let reminderNow = ISO8601DateFormatter().date(from: "2026-12-07T12:00:00+05:30")!
@@ -4219,19 +4263,19 @@ enum DeskAssistantApp {
             let expectedReminder = VoiceIntent.calendarEvent(.init(title: "practice my demo", start: reminderTime,
                 minutes: 1, isReminder: true))
             precondition(VoiceIntent.reminder("Remind me to practice my demo tomorrow at 6 p.m.", now: reminderNow, zone: reminderZone) == expectedReminder)
-            precondition(VoiceIntent.reminder("Hey Orion, remind me tomorrow at 6 PM to practice my demo", now: reminderNow, zone: reminderZone) == expectedReminder)
+            precondition(VoiceIntent.reminder("Hey Juno, remind me tomorrow at 6 PM to practice my demo", now: reminderNow, zone: reminderZone) == expectedReminder)
             precondition(VoiceIntent.reminder("Remind me to practice my demo tomorrow", now: reminderNow, zone: reminderZone) == .reminderDetailsNeeded)
             precondition(VoiceIntent.reminder("Remind me today at 9 AM to practice", now: reminderNow, zone: reminderZone) == .reminderDetailsNeeded)
             precondition(VoiceIntent.reminder("Don't remind me tomorrow at 6 PM", now: reminderNow, zone: reminderZone) == nil)
             precondition(DeskCommand.parse("Save the reminder") == .saveReminder)
             precondition(DeskCommand.parse("Open quick controls") == .quickControls)
-            precondition(DeskCommand.parse("Orion, open desktop voice control") == .openApp("freefall"))
+            precondition(DeskCommand.parse("Juno, open desktop voice control") == .openApp("freefall"))
             precondition(DeskCommand.parse("Turn on quiet mode") == .quietMode(true))
             precondition(DeskCommand.parse("Speak again") == .quietMode(false))
-            precondition(DeskCommand.parse("Scroll down") == .scroll(up: false, inOrion: false))
-            precondition(DeskCommand.parse("Scroll up in Orion") == .scroll(up: true, inOrion: true))
+            precondition(DeskCommand.parse("Scroll down") == .scroll(up: false, inJuno: false))
+            precondition(DeskCommand.parse("Scroll up in Juno") == .scroll(up: true, inJuno: true))
             precondition(DeskCommand.parse("Plan my week") == .week)
-            precondition(DeskCommand.parse("Orion, start my day") == .morning)
+            precondition(DeskCommand.parse("Juno, start my day") == .morning)
             precondition(DeskCommand.parse("Start hackathon mode") == .focus(true))
             precondition(DeskCommand.parse("Continue my portfolio") == .resume("portfolio"))
             precondition(DeskCommand.parse("Confirm focus") == .confirmFocus)
@@ -4285,8 +4329,8 @@ enum DeskAssistantApp {
             precondition(DeskCommand.allowedShortcut("focus mode", configured: "Focus Mode, Open Work") == "Focus Mode")
             precondition(DeskCommand.allowedShortcut("delete all", configured: "Focus Mode") == nil)
             precondition(DeskCommand.parse("open a shell and execute anything") != .confirmShortcut)
-            precondition(DeskCommand.isVoiceURL(URL(string: "orion-mac://listen")!))
-            precondition(!DeskCommand.isVoiceURL(URL(string: "orion-mac://listen?run=anything")!))
+            precondition(DeskCommand.isVoiceURL(URL(string: "juno-mac://listen")!))
+            precondition(!DeskCommand.isVoiceURL(URL(string: "juno-mac://listen?run=anything")!))
             precondition(DeskCommand.isVoiceURL(URL(string: "opportunitydesk-mac://listen")!))
             precondition(!DeskCommand.isVoiceURL(URL(string: "opportunitydesk-mac://listen?run=anything")!))
             precondition(DeskCommand.parse("Hey, bro, manage my work") == .workload)
@@ -4298,7 +4342,7 @@ enum DeskAssistantApp {
             precondition(DeskCommand.parse("Read this post and tell me when I can prepare") == .readLinkedInPost)
             precondition(DeskCommand.parse("Don’t read this LinkedIn post") != .readLinkedInPost)
             precondition(WakeListener.interruptMatches("Wait."))
-            precondition(WakeListener.interruptMatches("Orion"))
+            precondition(WakeListener.interruptMatches("Juno"))
             precondition(!WakeListener.interruptMatches("I can wait a moment"))
             precondition(ScreenPlan.isBrowser("com.google.Chrome") && !ScreenPlan.isBrowser("com.apple.mail"))
             precondition(DeskCommand.parse("Could you see my last saved post on LinkedIn and adjust for that hackathon?") == .linkedInSaved)
