@@ -1,16 +1,81 @@
 import CryptoKit
 import Foundation
 
+enum MemoryFolder {
+    static let builtIn = ["Personality", "Plans", "Schedule", "Notes"]
+
+    enum Request: Equatable {
+        case open(String)
+        case save(String, String)
+    }
+
+    static func name(_ input: String) -> String? {
+        let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: #"(?i)^my\s+|\s+folder$"#, with: "", options: .regularExpression)
+        if let standard = builtIn.first(where: { $0.caseInsensitiveCompare(value) == .orderedSame }) { return standard }
+        let prefix = value.range(of: #"(?i)^(?:plans\s*/\s*|(?:the\s+)?plan\s+|plans\s+for\s+)"#, options: .regularExpression)
+        let label = (prefix.map { String(value[$0.upperBound...]) } ?? value).trimmingCharacters(in: .whitespaces)
+        guard !label.isEmpty, label.utf16.count <= 70,
+              label.rangeOfCharacter(from: .controlCharacters.union(CharacterSet(charactersIn: "/\\:"))) == nil else { return nil }
+        return prefix == nil ? label : "Plans/" + label
+    }
+
+    static func request(_ words: String) -> Request? {
+        let text = DeskCommand.withoutGreeting(words)
+        if let prefix = text.range(of: #"(?i)^(?:(?:remember|save|file)(?: this)? (?:in|under)|add to)\s+"#,
+                                   options: .regularExpression),
+           let separator = text[prefix.upperBound...].firstIndex(of: ":"),
+           let folder = name(String(text[prefix.upperBound..<separator])) {
+            let note = text[text.index(after: separator)...].trimmingCharacters(in: .whitespacesAndNewlines)
+            let planOnly = text[prefix].lowercased().hasPrefix("add to")
+            if !note.isEmpty && (!planOnly || folder == "Plans" || folder.hasPrefix("Plans/")) {
+                return .save(folder, note)
+            }
+        }
+        let personal = text.replacingOccurrences(of: #"(?i)^remember that\s+"#, with: "", options: .regularExpression)
+        if personal.range(of: #"(?i)^(?:i (?:prefer|dislike|work best|study best)\b|my (?:name|preferred name) is\b)"#,
+                          options: .regularExpression) != nil,
+           !personal.hasSuffix("?") {
+            return .save("Personality", personal)
+        }
+        let bare = text.trimmingCharacters(in: CharacterSet(charactersIn: ".!?।"))
+        if let prefix = bare.range(of: #"(?i)^(?:open|show)(?: me)?\s+(?:my\s+)?"#, options: .regularExpression) {
+            let target = String(bare[prefix.upperBound...])
+            if target.range(of: #"(?i)^(?:personality|plans(?:\s*/.+)?|plan .+|schedule)(?: folder)?$|\s+folder$"#,
+                            options: .regularExpression) != nil, let folder = name(target) {
+                return .open(folder)
+            }
+        }
+        return nil
+    }
+
+    static func includes(_ folder: String, note: VoiceNote) -> Bool {
+        let actual = note.folder ?? "Notes"
+        return (folder == "Plans" && actual.lowercased().hasPrefix("plans/")) ||
+            actual.caseInsensitiveCompare(folder) == .orderedSame
+    }
+
+    static func folders(in notes: [VoiceNote]) -> [String] {
+        var seen = Set(builtIn.map { $0.lowercased() })
+        return builtIn + notes.compactMap(\.folder).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+            .filter { seen.insert($0.lowercased()).inserted }
+    }
+
+    static func title(_ folder: String) -> String { folder.replacingOccurrences(of: "/", with: " / ") }
+}
+
 struct VoiceNote: Codable, Equatable {
     let id: String
     let text: String
     let updatedAt: Int64
     var deleted: Bool? = nil
+    var folder: String? = nil
 
-    init(_ text: String, at time: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) {
+    init(_ text: String, at time: Int64 = Int64(Date().timeIntervalSince1970 * 1000), folder: String? = nil) {
         self.id = UUID().uuidString.lowercased()
         self.text = text
         self.updatedAt = time
+        self.folder = folder
     }
 
     static func merge(_ first: [Self], _ second: [Self]) -> [Self] {
@@ -20,8 +85,13 @@ struct VoiceNote: Codable, Equatable {
                 if previous.updatedAt > note.updatedAt { continue }
                 if previous.updatedAt == note.updatedAt {
                     if previous.deleted == true, note.deleted != true { continue }
-                    if (previous.deleted == true) == (note.deleted == true),
-                       !previous.text.utf16.lexicographicallyPrecedes(note.text.utf16) { continue }
+                    if (previous.deleted == true) == (note.deleted == true) {
+                        if previous.text != note.text {
+                            if !previous.text.utf16.lexicographicallyPrecedes(note.text.utf16) { continue }
+                        } else if !(previous.folder ?? "").utf16.lexicographicallyPrecedes((note.folder ?? "").utf16) {
+                            continue
+                        }
+                    }
                 }
             }
             notes[note.id] = note
@@ -37,23 +107,24 @@ enum VoiceNotes {
     private static let maximumBytes = 4 * 1024 * 1024
 
     struct Result {
-        var notes: [String]
+        var entries: [VoiceNote]
+        var notes: [String] { entries.map(\.text) }
         var saved: Bool
         var synced: Bool
     }
 
-    static func update(folder: URL?, device: String, adding text: String? = nil) async -> Result {
+    static func update(folder: URL?, device: String, adding text: String? = nil, filing destination: String? = nil) async -> Result {
         await withCheckedContinuation { continuation in
             queue.async {
                 let base = try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                         appropriateFor: nil, create: true)
                 let directory = base?.appendingPathComponent("Opportunity Desk", isDirectory: true)
-                continuation.resume(returning: load(directory: directory, folder: folder, device: device, adding: text))
+                continuation.resume(returning: load(directory: directory, folder: folder, device: device, adding: text, filing: destination))
             }
         }
     }
 
-    static func load(directory: URL?, folder: URL?, device: String, adding text: String?) -> Result {
+    static func load(directory: URL?, folder: URL?, device: String, adding text: String?, filing destination: String? = nil) -> Result {
         var owned: [VoiceNote] = []
         var shared: [VoiceNote] = []
         var saved = text == nil
@@ -74,7 +145,7 @@ enum VoiceNotes {
             if let text {
                 // Keep both Android's UTF-16 limit and the Mac's previous 4,000-character limit.
                 let shortened = String(decoding: String(text.prefix(4000)).utf16.prefix(16_000), as: UTF16.self)
-                owned = VoiceNote.merge(owned, [VoiceNote(shortened)])
+                owned = VoiceNote.merge(owned, [VoiceNote(shortened, folder: destination)])
                 try write(owned, to: local)
                 saved = true
             }
@@ -105,8 +176,8 @@ enum VoiceNotes {
         } catch {
             // Leave the existing local file and cache available for a later retry.
         }
-        let notes = VoiceNote.merge(owned, shared).filter { $0.deleted != true }.map(\.text)
-        return Result(notes: notes, saved: saved, synced: synced)
+        let notes = VoiceNote.merge(owned, shared).filter { $0.deleted != true }
+        return Result(entries: notes, saved: saved, synced: synced)
     }
 
     private static func readBytes(_ url: URL) throws -> Data {

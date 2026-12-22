@@ -27,6 +27,7 @@ import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.Instant;
@@ -41,16 +42,16 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 public final class MainActivity extends Activity {
-    private static final int PAPER = 0xfff2f7fb;
-    private static final int INK = 0xff12273e;
-    private static final int MUTED = 0xff456078;
-    private static final int ACCENT = 0xff005b90;
-    private static final int TINT = 0xffddeff9;
-    private static final int BORDER = 0xffd3e3ef;
-    private static final int STUDIO = 0xff071522;
-    private static final int STUDIO_END = 0xff123d59;
-    private static final int STUDIO_TEXT = 0xffc2dff3;
-    private static final int CORE_LIGHT = 0xff94efff;
+    private static final int PAPER = 0xfff4f1f8;
+    private static final int INK = 0xff282138;
+    private static final int MUTED = 0xff62576f;
+    private static final int ACCENT = 0xff5b3fa3;
+    private static final int TINT = 0xffece5fa;
+    private static final int BORDER = 0xffded6e8;
+    private static final int STUDIO = 0xff161222;
+    private static final int STUDIO_END = 0xff32234e;
+    private static final int STUDIO_TEXT = 0xffded5f5;
+    private static final int CORE_LIGHT = 0xffd3bfff;
     private static final Pattern URL = Pattern.compile("https?://[^\\s<>]+", Pattern.CASE_INSENSITIVE);
     private static final String[] TABS = {"Today", "Saved", "Goals", "Check-in"};
     private static final String[] TYPES = {"Hackathon", "Internship", "Scholarship", "Other"};
@@ -452,13 +453,13 @@ public final class MainActivity extends Activity {
         var top = new LinearLayout(this);
         top.setGravity(Gravity.CENTER_VERTICAL);
         var copy = column();
-        addText(copy, "G One", 29, Color.WHITE, true);
+        addText(copy, "Jeevan", 29, Color.WHITE, true);
         addText(copy, "Ask about your schedule, priorities, or focus time.", 15, STUDIO_TEXT, false);
         top.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
         addAssistantCore(top);
         panel.addView(top);
         var actions = actionRow(panel, roomForCompactColumns());
-        var talk = button("Talk to G One", true, () -> showAssistant("", false));
+        var talk = button("Talk to Jeevan", true, () -> showAssistant("", false));
         talk.setTextColor(STUDIO);
         talk.setBackground(pressable(CORE_LIGHT, 13, 0));
         talk.setPadding(dp(6), dp(8), dp(6), dp(8));
@@ -473,19 +474,17 @@ public final class MainActivity extends Activity {
     private GradientDrawable assistantSurface() {
         var gradient = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{STUDIO, STUDIO_END});
         gradient.setCornerRadius(dp(20));
-        gradient.setStroke(dp(1), 0xff297192);
+        gradient.setStroke(dp(1), 0xff5d497d);
         return gradient;
     }
 
-    private void addAssistantCore(LinearLayout row) {
-        var symbol = new android.widget.ImageView(this);
+    private AssistantCoreView addAssistantCore(LinearLayout row) {
+        var symbol = new AssistantCoreView(this);
         symbol.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        symbol.setImageDrawable(icon(DeskIcon.Glyph.CORE, 38, CORE_LIGHT));
-        symbol.setScaleType(android.widget.ImageView.ScaleType.CENTER);
-        symbol.setBackground(surface(0x3029b8fa, 18, 0x6968e6ff));
-        var params = new LinearLayout.LayoutParams(dp(60), dp(60));
+        var params = new LinearLayout.LayoutParams(dp(78), dp(78));
         params.leftMargin = dp(12);
         row.addView(symbol, params);
+        return symbol;
     }
 
     private void addTargetTile(LinearLayout group, ZonedDateTime now, boolean weekly) {
@@ -1797,6 +1796,17 @@ public final class MainActivity extends Activity {
     private void addProgress(LinearLayout content, LocalDate date, ZoneId zone, boolean weekly) {
         var period = Progress.period(date, zone, weekly);
         addText(content, weekly ? "Week of " + period.start() : "Today", 18, INK, true);
+        JSONObject target = targetFor(period);
+        if (target != null && target.optInt("minutes") > 0) {
+            int percent = Progress.percent(loggedSeconds(targetPeriod(target)), target.optInt("minutes"));
+            var meter = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+            meter.setMax(100);
+            meter.setProgress(Math.min(100, percent));
+            meter.setProgressTintList(android.content.res.ColorStateList.valueOf(ACCENT));
+            meter.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0xffdbe7ef));
+            meter.setContentDescription(percent + "% of focus target completed");
+            content.addView(meter, new LinearLayout.LayoutParams(-1, dp(12)));
+        }
         addText(content, progressSummary(period), 16, MUTED, false);
     }
 
@@ -2201,10 +2211,23 @@ public final class MainActivity extends Activity {
         var field = field(body, "Pairing code from your Mac", "");
         field.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
         var dialog = formDialog("Private account sync", body);
+        if (connected) addButton(body, "Wake my Mac", true, () -> {
+            dialog.dismiss();
+            wakeMyMac();
+        });
+        if (connected) addButton(body, "Ask Mac to prepare my plan", true, () -> {
+            dialog.dismiss();
+            requestMacPlanBrief(text -> new AlertDialog.Builder(this).setTitle("Plan brief from your Mac")
+                .setMessage(text).setPositiveButton("Done", null).show());
+        });
+        if (connected) addButton(body, "Mac scheduled jobs", false, () -> {
+            dialog.dismiss();
+            showMacPlanJobs();
+        });
         if (connected) addButton(body, "Disconnect this phone", false, () -> {
             accountGeneration++;
             accountStatus = "Ready to sync.";
-            prefs.edit().remove("privateSyncToken").remove("privateSyncIv").apply();
+            prefs.edit().remove("privateSyncToken").remove("privateSyncIv").remove("privateSyncWakeMac").apply();
             syncHandler.removeCallbacks(syncTick);
             dialog.dismiss();
         });
@@ -2227,6 +2250,9 @@ public final class MainActivity extends Activity {
                         try {
                             var edit = prefs.edit();
                             ResearchClient.storeSecret(edit, PrivateSync.SECRET, code);
+                            edit.remove("privateSyncWakeMac");
+                            String hardware = existing.optString("wakeMac");
+                            if (PrivateSync.validWakeMac(hardware)) edit.putString("privateSyncWakeMac", hardware);
                             edit.apply();
                             applyHandoff(existing, false);
                             String androidWork = existing.optJSONObject("workLists") == null ? "" :
@@ -2269,6 +2295,10 @@ public final class MainActivity extends Activity {
                 runOnUiThread(() -> {
                     if (isDestroyed() || generation != accountGeneration) return;
                     accountStatus = "Connected to your Mac. Progress is up to date.";
+                    String hardware = result.optString("wakeMac");
+                    if (PrivateSync.validWakeMac(hardware)) {
+                        DeskData.prefs(this).edit().putString("privateSyncWakeMac", hardware).apply();
+                    }
                     var lists = result.optJSONObject("workLists");
                     String work = lists == null ? "" : lists.optString("mac");
                     String oldWork = getPreferences(MODE_PRIVATE).getString("macWorkList", "");
@@ -2295,6 +2325,170 @@ public final class MainActivity extends Activity {
                 runOnUiThread(() -> accountBusy = false);
             }
         }, "jeevan-sync").start();
+    }
+
+    private void requestMacPlanBrief(java.util.function.Consumer<String> showResult) {
+        if (!DeskData.prefs(this).contains("privateSyncToken")) {
+            showResult.accept("Connect to your Mac in Private account sync first.");
+            return;
+        }
+        int generation = accountGeneration;
+        new Thread(() -> {
+            String text;
+            try {
+                var host = PrivateSync.parse(ResearchClient.loadSecret(this, PrivateSync.SECRET));
+                text = host.planBrief();
+            } catch (Exception error) {
+                text = "Couldn’t get a plan brief. Check that Jeevan Desk is awake and connected to your private network.";
+            }
+            String result = text;
+            runOnUiThread(() -> {
+                if (!isDestroyed() && generation == accountGeneration) showResult.accept(result);
+            });
+        }, "jeevan-mac-plan-brief").start();
+    }
+
+    private void wakeMyMac() {
+        var prefs = DeskData.prefs(this);
+        if (!prefs.contains("privateSyncToken")) {
+            handoffMessage("Pair with Jeevan Desk before waking your Mac.");
+            return;
+        }
+        String hardware = prefs.getString("privateSyncWakeMac", "");
+        if (!PrivateSync.validWakeMac(hardware)) {
+            handoffMessage("Open Jeevan Desk on the Mac and let private sync finish once on this phone.");
+            return;
+        }
+        int generation = accountGeneration;
+        var network = getSystemService(android.net.ConnectivityManager.class);
+        Toast.makeText(this, "Checking whether your Mac wakes…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            boolean ready = false;
+            boolean sent = false;
+            try {
+                var host = PrivateSync.parse(ResearchClient.loadSecret(this, PrivateSync.SECRET));
+                host.wake(network, hardware);
+                sent = true;
+                long deadline = android.os.SystemClock.elapsedRealtime() + 30_000;
+                do {
+                    try {
+                        host.request(null);
+                        ready = true;
+                        break;
+                    } catch (Exception offline) {
+                        Thread.sleep(1_500);
+                    }
+                } while (android.os.SystemClock.elapsedRealtime() < deadline);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            } catch (Exception unavailable) {
+                // The message below distinguishes a local-network failure from an unanswered wake.
+            }
+            boolean awake = ready;
+            boolean wakeSent = sent;
+            runOnUiThread(() -> {
+                if (isDestroyed() || generation != accountGeneration) return;
+                if (awake) {
+                    Toast.makeText(this, "Mac is reachable. Choose a job to send.", Toast.LENGTH_SHORT).show();
+                    showMacPlanJobs();
+                } else {
+                    handoffMessage(wakeSent
+                        ? "Wake sent, but Jeevan on the Mac did not respond. Check the Mac’s Wake for network access setting and its connection."
+                        : "Couldn’t send the wake signal. Connect this phone to the paired Mac’s local network.");
+                }
+            });
+        }, "jeevan-wake-mac").start();
+    }
+
+    private void showMacPlanJobs() {
+        if (!DeskData.prefs(this).contains("privateSyncToken")) {
+            handoffMessage("Pair with Jeevan Desk before scheduling jobs on your Mac.");
+            return;
+        }
+        int generation = accountGeneration;
+        new Thread(() -> {
+            String status;
+            try {
+                var host = PrivateSync.parse(ResearchClient.loadSecret(this, PrivateSync.SECRET));
+                var jobs = host.planJobs();
+                var lines = new ArrayList<String>();
+                for (int i = jobs.length() - 1; i >= Math.max(0, jobs.length() - 6); i--) {
+                    var job = jobs.getJSONObject(i);
+                    var when = java.text.DateFormat.getDateTimeInstance().format(new java.util.Date(job.getLong("due")));
+                    lines.add(job.optString("title", "Plan brief") + " · " + when + "\n"
+                        + job.optString("result", "Queued on your Mac"));
+                }
+                status = lines.isEmpty() ? "No jobs have been sent to this Mac." : String.join("\n\n", lines);
+            } catch (Exception error) {
+                status = "Couldn’t read Mac jobs. Check that Jeevan Desk is awake and reachable.";
+            }
+            String result = status;
+            runOnUiThread(() -> {
+                if (isDestroyed() || generation != accountGeneration) return;
+                var body = dialogBody();
+                addText(body, result, 15, INK, false);
+                new AlertDialog.Builder(this).setTitle("Mac jobs").setView(scroll(body))
+                    .setPositiveButton("Send a job", (dialog, which) -> chooseMacJob())
+                    .setNegativeButton("Close", null).show();
+            });
+        }, "jeevan-mac-plan-jobs").start();
+    }
+
+    private void chooseMacJob() {
+        if (!DeskData.prefs(this).contains("privateSyncToken")) {
+            handoffMessage("Pair with Jeevan Desk before sending jobs to your Mac.");
+            return;
+        }
+        String[] labels = {"Prepare my plan brief", "Open Calculator", "Open Calendar", "Open Notes", "Open Reminders"};
+        String[] apps = {null, "calculator", "calendar", "notes", "reminders"};
+        new AlertDialog.Builder(this).setTitle("What should your Mac do?")
+            .setItems(labels, (dialog, item) -> confirmMacJob(labels[item], apps[item]))
+            .setNegativeButton("Cancel", null).show();
+    }
+
+    private void confirmMacJob(String title, String app) {
+        if (!DeskData.prefs(this).contains("privateSyncToken")) {
+            handoffMessage("Pair with Jeevan Desk before sending jobs to your Mac.");
+            return;
+        }
+        new AlertDialog.Builder(this).setTitle(title)
+            .setMessage("Your paired Mac runs this when Jeevan is awake and connected.")
+            .setPositiveButton("Send now", (dialog, which) -> sendMacJob(System.currentTimeMillis(), app))
+            .setNeutralButton("Schedule", (dialog, which) -> scheduleMacJob(app))
+            .setNegativeButton("Cancel", null).show();
+    }
+
+    private void scheduleMacJob(String app) {
+        var initial = LocalDateTime.now().plusHours(1);
+        new DatePickerDialog(this, (datePicker, year, month, day) ->
+            new android.app.TimePickerDialog(this, (timePicker, hour, minute) -> {
+                long due = LocalDateTime.of(year, month + 1, day, hour, minute).atZone(ZoneId.systemDefault())
+                    .toInstant().toEpochMilli();
+                if (due <= System.currentTimeMillis()) {
+                    handoffMessage("Choose a future time for the Mac job.");
+                    return;
+                }
+                sendMacJob(due, app);
+            }, initial.getHour(), initial.getMinute(), android.text.format.DateFormat.is24HourFormat(this)).show(),
+            initial.getYear(), initial.getMonthValue() - 1, initial.getDayOfMonth()).show();
+    }
+
+    private void sendMacJob(long due, String app) {
+        int generation = accountGeneration;
+        new Thread(() -> {
+            String status;
+            try {
+                var host = PrivateSync.parse(ResearchClient.loadSecret(this, PrivateSync.SECRET));
+                host.scheduleMacJob(due, app);
+                status = "Job queued. Open Mac jobs to check the result.";
+            } catch (Exception error) {
+                status = "Couldn’t queue the job. Check that the Mac is reachable and running the latest Jeevan Desk.";
+            }
+            String result = status;
+            runOnUiThread(() -> {
+                if (!isDestroyed() && generation == accountGeneration) handoffMessage(result);
+            });
+        }, "jeevan-send-mac-job").start();
     }
 
     private void showHandoff() {
@@ -2837,7 +3031,7 @@ public final class MainActivity extends Activity {
         voiceHeader.addView(voiceCopy, new LinearLayout.LayoutParams(0, -2, 1));
         TextView status = addText(voiceCopy, microphoneTest ? "Try saying “Hey G One, open my notes.”" :
             "Tap Speak, then ask a question.", 15, CORE_LIGHT, true);
-        addAssistantCore(voiceHeader);
+        var core = addAssistantCore(voiceHeader);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         LinearLayout voiceActions = microphoneTest ? voicePanel : actionRow(voicePanel, roomForCompactColumns());
         Button speak = button(getString(R.string.speak), true, () -> {});
@@ -2854,17 +3048,19 @@ public final class MainActivity extends Activity {
         LinearLayout composer = card(content, Color.WHITE);
         EditText question = field(composer, "Ask about your plan", prompt);
         question.setHint(R.string.assistant_hint);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(microphoneTest ? "Microphone test" : "G One").setView(scroll(content))
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(microphoneTest ? "Microphone test" : "Jeevan").setView(scroll(content))
             .setNegativeButton("Close", null).create();
         LinearLayout answer = card(content, Color.WHITE);
         answer.setVisibility(View.GONE);
         Button fallback = button("Use phone speech screen", false, () -> {});
         fallback.setVisibility(View.GONE);
-        var speech = new AssistantSpeech(dialog, question, status, speak, fallback, answer, handsFree, microphoneTest);
+        var speech = new AssistantSpeech(dialog, question, status, speak, fallback, answer, handsFree, microphoneTest, core);
         if (!microphoneTest) {
             addButton(composer, "Ask", false, () -> {
                 if (required(question)) speech.handle(value(question), false);
             });
+            speech.chatButton = button("Start chat", false, () -> speech.setChat(!speech.chat, false));
+            addAction(actionRow(composer, false), speech.chatButton);
             var prompts = actionRow(composer, roomForCompactColumns());
             for (String phrase : new String[]{"Plan my day", "Plan my week"}) {
                 var suggestion = button(phrase, false, () -> speech.handle(phrase, false));
@@ -2903,6 +3099,9 @@ public final class MainActivity extends Activity {
     }
 
     private final class AssistantSpeech implements VoiceInput.Listener {
+        private boolean chat;
+        private Button chatButton;
+        private final ArrayList<GeminiAdvice.Exchange> conversation = new ArrayList<>();
         final AlertDialog dialog;
         final EditText question;
         final TextView status;
@@ -2911,6 +3110,7 @@ public final class MainActivity extends Activity {
         final LinearLayout answer;
         final Button handsFreeButton;
         final boolean microphoneTest;
+        final AssistantCoreView core;
         final Runnable listenAgain = this::listen;
         boolean useSystem;
         boolean handsFree;
@@ -2929,7 +3129,7 @@ public final class MainActivity extends Activity {
         String captureLink = getPreferences(MODE_PRIVATE).getString("inboxLink", "");
 
         AssistantSpeech(AlertDialog dialog, EditText question, TextView status, Button speak,
-                        Button fallback, LinearLayout answer, Button handsFreeButton, boolean microphoneTest) {
+                        Button fallback, LinearLayout answer, Button handsFreeButton, boolean microphoneTest, AssistantCoreView core) {
             this.dialog = dialog;
             this.question = question;
             this.status = status;
@@ -2938,9 +3138,11 @@ public final class MainActivity extends Activity {
             this.answer = answer;
             this.handsFreeButton = handsFreeButton;
             this.microphoneTest = microphoneTest;
+            this.core = core;
         }
 
         void reset(String message) {
+            core.setPhase(AssistantCoreView.Phase.IDLE);
             status.removeCallbacks(listenAgain);
             microphone.cancel();
             ownerVoice.cancel();
@@ -3052,7 +3254,15 @@ public final class MainActivity extends Activity {
             }, () -> stopHandsFree("Voice session stopped."));
         }
 
-        @Override public void status(String message) { status.setText(message); }
+        @Override public void status(String message) {
+            status.setText(message);
+            if (message.startsWith("Listening") || message.startsWith("Starting microphone")) {
+                core.setPhase(AssistantCoreView.Phase.LISTENING);
+            } else if (message.startsWith("Recognizing") || message.startsWith("Checking")
+                    || message.startsWith("Asking Gemini") || message.startsWith("Searching")) {
+                core.setPhase(AssistantCoreView.Phase.THINKING);
+            }
+        }
 
         @Override public void result(String words) {
             if (!dialog.isShowing()) return;
@@ -3099,6 +3309,27 @@ public final class MainActivity extends Activity {
             if (prompt.length() > 6000) {
                 failed("Please shorten this request.");
                 return;
+            }
+            if (!capturingPlan) {
+                var filing = VoiceNotes.filing(prompt);
+                if (filing != null) {
+                    VoiceNotes.save(MainActivity.this, null, filing.text(), filing.folder());
+                    syncSavedVoiceNotes();
+                    turn(new AssistantReply("Saved in " + filing.folder().replace("/", " / ") + ".", "Open folder",
+                        () -> showAssistantNotes("", filing.folder())), spoken);
+                    return;
+                }
+                String folder = VoiceNotes.requestedFolder(prompt);
+                if (folder != null) {
+                    turn(new AssistantReply("Ready to open " + folder.replace("/", " / ") + ".", "Open folder",
+                        () -> showAssistantNotes("", folder)), spoken);
+                    return;
+                }
+                String phrase = AssistantCommand.normalized(prompt);
+                if (phrase.matches("let['’]?s chat|baat karte hain|end chat|stop chatting")) {
+                    setChat(phrase.startsWith("let") || phrase.startsWith("baat"), spoken);
+                    return;
+                }
             }
             boolean followingPlan = capturingPlan;
             capturingPlan = false;
@@ -3222,7 +3453,9 @@ public final class MainActivity extends Activity {
                 }
             } else {
                 var command = AssistantCommand.parse(prompt);
-                if (command.kind() == AssistantCommand.Kind.HELP && GeminiAdvice.brainstorming(prompt)) {
+                if (command.kind() == AssistantCommand.Kind.HELP && chat) {
+                    askGemini(prompt, spoken, true);
+                } else if (command.kind() == AssistantCommand.Kind.HELP && GeminiAdvice.brainstorming(prompt)) {
                     askGemini(prompt, spoken);
                 } else if (command.kind() == AssistantCommand.Kind.HELP) {
                     lastText = prompt;
@@ -3299,6 +3532,34 @@ public final class MainActivity extends Activity {
 
         private boolean planningTurn(String prompt, boolean spoken) {
             String text = AssistantCommand.normalized(prompt);
+            if (text.matches("wake (?:up )?(?:my |the )?(?:mac|macbook)(?: up)?")) {
+                dialog.dismiss();
+                wakeMyMac();
+                return true;
+            }
+            if (text.matches("schedule (?:a )?(?:mac plan brief|plan brief on (?:my |the )?mac)")) {
+                dialog.dismiss();
+                if (DeskData.prefs(MainActivity.this).contains("privateSyncToken")) scheduleMacJob(null);
+                else handoffMessage("Pair with Jeevan Desk before scheduling jobs on your Mac.");
+                return true;
+            }
+            var appJob = java.util.regex.Pattern
+                .compile("(?:can you )?open (calculator|calendar|notes|reminders) on (?:my |the )?(?:mac|macbook)")
+                .matcher(text);
+            if (appJob.matches()) {
+                String app = appJob.group(1);
+                String title = "Open " + Character.toUpperCase(app.charAt(0)) + app.substring(1);
+                turn(new AssistantReply("I can send that to your Mac now or schedule it.",
+                    "Review Mac job", () -> confirmMacJob(title, app)), spoken);
+                return true;
+            }
+            if (text.matches("(?:ask (?:my |the )?mac to (?:prepare|make) my plan|prepare my plan on (?:my |the )?mac)")) {
+                turn(new AssistantReply("Asking your Mac for a plan brief…", null, null), false);
+                requestMacPlanBrief(brief -> {
+                    if (dialog.isShowing()) turn(new AssistantReply(brief, null, null), spoken);
+                });
+                return true;
+            }
             var target = AssistantCommand.targetDraft(prompt);
             if (target != null) {
                 var period = Progress.period(LocalDate.now(), ZoneId.systemDefault(), target.weekly());
@@ -3411,10 +3672,30 @@ public final class MainActivity extends Activity {
         }
 
         void announce(String message, boolean spoken) {
-            if (spoken || handsFree) voice.speak(message, this::nextTurn);
+            if (spoken || handsFree) {
+                core.setPhase(AssistantCoreView.Phase.SPEAKING);
+                voice.speak(message, () -> {
+                    core.setPhase(AssistantCoreView.Phase.IDLE);
+                    nextTurn();
+                });
+            }
+        }
+
+        void setChat(boolean enabled, boolean spoken) {
+            if (researching) return;
+            chat = enabled;
+            conversation.clear();
+            chatButton.setText(chat ? "End chat" : "Start chat");
+            turn(new AssistantReply(chat
+                ? "Chat messages go to Gemini. Saved plans and notes stay in Jeevan."
+                : "Chat ended. You can still ask me about your plans.", null, null), spoken);
         }
 
         void askGemini(String prompt, boolean spoken) {
+            askGemini(prompt, spoken, false);
+        }
+
+        void askGemini(String prompt, boolean spoken, boolean inChat) {
             if (researching) return;
             reset("Preparing Gemini question…");
             if (prompt.isEmpty() || prompt.length() > 2_000) {
@@ -3435,22 +3716,27 @@ public final class MainActivity extends Activity {
                 return;
             }
             String apiKey = key;
+            var history = inChat ? java.util.List.copyOf(conversation) : java.util.List.<GeminiAdvice.Exchange>of();
             researching = true;
             speak.setEnabled(false);
             status("Asking Gemini…");
             new Thread(() -> {
-                String response;
+                String response = null;
                 try {
-                    response = GeminiAdvice.answer(prompt, apiKey);
-                } catch (Exception error) {
-                    response = "Gemini is unavailable. Check your internet connection and Gemini key, then try again.";
-                }
+                    response = GeminiAdvice.answer(prompt, apiKey, history);
+                } catch (Exception ignored) {}
                 String reply = response;
                 runOnUiThread(() -> {
                     researching = false;
                     if (!dialog.isShowing() || isDestroyed()) return;
                     reset("Gemini request finished.");
-                    turn(new AssistantReply(reply, null, null), spoken);
+                    if (inChat && reply != null) {
+                        conversation.add(new GeminiAdvice.Exchange(prompt, reply));
+                        if (conversation.size() > 4) conversation.remove(0);
+                    }
+                    turn(new AssistantReply(reply != null ? reply
+                        : "Gemini is unavailable. Check your internet connection and Gemini key, then try again.",
+                        null, null), spoken);
                 });
             }, "desk-gemini").start();
         }
@@ -3687,15 +3973,52 @@ public final class MainActivity extends Activity {
     }
 
     private void showAssistantNotes(String initialQuery) {
+        showAssistantNotes(initialQuery, null);
+    }
+
+    private void showAssistantNotes(String initialQuery, String initialFolder) {
         LinearLayout content = dialogBody();
         boolean linked = !VoiceNotes.folder(this).isEmpty();
-        EditText search = field(content, "Search voice notes", initialQuery);
+        JSONArray entries = VoiceNotes.visible(this);
+        var folders = VoiceNotes.folders(entries);
+        if (initialFolder != null && !folders.contains(initialFolder)) folders.add(initialFolder);
+        var labels = new ArrayList<String>();
+        labels.add("All memory");
+        for (String folder : folders) {
+            int count = 0;
+            for (int i = 0; i < entries.length(); i++) {
+                JSONObject entry = entries.optJSONObject(i);
+                if (entry != null && VoiceNotes.contains(entry, folder)) count++;
+            }
+            labels.add(folder.replace("/", " / ") + "  ·  " + count);
+        }
+        var picker = new android.widget.Spinner(this);
+        picker.setContentDescription("Memory folder");
+        var adapter = new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_item, labels);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        picker.setAdapter(adapter);
+        if (initialFolder != null) picker.setSelection(folders.indexOf(initialFolder) + 1);
+        content.addView(picker);
+        java.util.function.Supplier<String> selected = () -> {
+            int position = picker.getSelectedItemPosition();
+            return position <= 0 ? null : folders.get(position - 1);
+        };
+        EditText search = field(content, "Search memory", initialQuery);
         search.setSingleLine(true);
         LinearLayout results = new LinearLayout(this);
         results.setOrientation(LinearLayout.VERTICAL);
         content.addView(results);
-        var dialog = new AlertDialog.Builder(this).setTitle("Voice notes").setView(scroll(content))
+        var dialog = new AlertDialog.Builder(this).setTitle("Memory").setView(scroll(content))
             .setNegativeButton("Close", null).create();
+        addButton(content, "File a note", true, () -> {
+            String folder = selected.get();
+            dialog.dismiss();
+            fileMemoryNote(folder);
+        });
+        addButton(content, "Open schedule", false, () -> {
+            dialog.dismiss();
+            showWeek();
+        });
         addButton(content, linked ? "Change sync folder" : "Link sync folder", false, () -> {
             dialog.dismiss();
             new AlertDialog.Builder(this).setTitle("Sync voice notes")
@@ -3709,30 +4032,64 @@ public final class MainActivity extends Activity {
         if (linked) addButton(content, "Disconnect sync", false, () -> {
             linkNotesFolder("");
             dialog.dismiss();
-            showAssistantNotes(initialQuery);
+            showAssistantNotes(initialQuery, selected.get());
+        });
+        Runnable render = () -> renderVoiceNotes(results, dialog, VoiceNotes.visible(this), value(search), selected.get());
+        picker.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(android.widget.AdapterView<?> parent, View view, int position, long id) { render.run(); }
+            @Override public void onNothingSelected(android.widget.AdapterView<?> parent) {}
         });
         search.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence text, int start, int before, int count) {
-                renderVoiceNotes(results, dialog, VoiceNotes.visible(MainActivity.this), text.toString());
+                render.run();
             }
             @Override public void afterTextChanged(Editable text) {}
         });
-        renderVoiceNotes(results, dialog, VoiceNotes.visible(this), initialQuery);
+        render.run();
         dialog.show();
         if (linked) VoiceNotes.refresh(this, success -> runOnUiThread(() -> {
             if (!dialog.isShowing() || isDestroyed()) return;
-            renderVoiceNotes(results, dialog, VoiceNotes.visible(this), value(search));
+            String selection = selected.get();
+            for (String incoming : VoiceNotes.folders(VoiceNotes.visible(this))) {
+                if (!folders.contains(incoming)) {
+                    folders.add(incoming);
+                    labels.add(incoming.replace("/", " / "));
+                }
+            }
+            adapter.notifyDataSetChanged();
+            if (selection != null) picker.setSelection(folders.indexOf(selection) + 1);
+            render.run();
             if (!success) handoffMessage("Couldn’t fully sync. Showing notes available on this phone.");
         }));
     }
 
-    private void renderVoiceNotes(LinearLayout results, AlertDialog dialog, JSONArray rows, String query) {
+    private void fileMemoryNote(String folder) {
+        LinearLayout form = dialogBody();
+        var destination = field(form, "Folder, e.g. Plans / Hackathon", folder == null ? "" : folder.replace("/", " / "));
+        var text = field(form, "What should Jeevan remember?", "");
+        var dialog = formDialog("File a note", form);
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+            if (!required(destination) || !required(text)) return;
+            String path = VoiceNotes.folderName(value(destination));
+            if (path == null) { destination.setError("Enter a folder or a named plan."); return; }
+            VoiceNotes.save(this, null, value(text), path);
+            syncSavedVoiceNotes();
+            dialog.dismiss();
+            showAssistantNotes("", path);
+        });
+    }
+
+    private void renderVoiceNotes(LinearLayout results, AlertDialog dialog, JSONArray rows, String query, String folder) {
         results.removeAllViews();
         for (int i = 0; i < rows.length(); i++) {
             JSONObject note = rows.optJSONObject(i);
-            if (note == null || !AssistantCommand.noteMatches(note.optString("text"), query)) continue;
+            if (note == null || !VoiceNotes.contains(note, folder)
+                || !AssistantCommand.noteMatches(note.optString("text"), query)) continue;
             LinearLayout row = card(results, Color.WHITE);
+            if (folder == null || folder.equals("Plans")) {
+                addText(row, note.optString("folder", "Notes").replace("/", " / "), 13, MUTED, true);
+            }
             addText(row, note.optString("text"), 16, INK, false);
             addButton(row, "Edit note", false, () -> {
                 dialog.dismiss();
@@ -3742,14 +4099,16 @@ public final class MainActivity extends Activity {
                 edit.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
                     if (!required(field)) return;
                     VoiceNotes.save(this, note, value(field));
+                    syncSavedVoiceNotes();
                     edit.dismiss();
-                    showAssistantNotes(query);
+                    showAssistantNotes(query, folder);
                 });
             });
             addButton(row, "Delete note", false, () -> confirmDelete("note", () -> {
                 VoiceNotes.save(this, note, null);
+                syncSavedVoiceNotes();
                 dialog.dismiss();
-                showAssistantNotes(query);
+                showAssistantNotes(query, folder);
             }));
         }
         if (results.getChildCount() == 0) addText(results,
@@ -3982,7 +4341,7 @@ public final class MainActivity extends Activity {
             }
             case CHECK_IN -> new AssistantReply("Your check-in is ready to review. Tap Save when it looks right.",
                 "Review check-in", () -> checkInForm(todayCheckIn(), command.mood(), command.energy()));
-            case REMOTE -> new AssistantReply("I can open your laptop connection in RustDesk. You’ll authenticate there.",
+            case REMOTE -> new AssistantReply("Open Control Mac to connect through AVNC and Tailscale.",
                 "Open Remote Laptop", this::showRemoteLaptop);
             case HELP -> new AssistantReply("Ask me what’s due, how to use your next 20 minutes, or how your week looks.", null, null);
         };
@@ -3990,59 +4349,60 @@ public final class MainActivity extends Activity {
 
     private void showRemoteLaptop() {
         LinearLayout content = dialogBody();
-        addText(content, "Use your phone as a screen, mouse, and keyboard for your laptop through RustDesk.", 16, INK, false);
-        addText(content, "Install RustDesk on both devices. On your laptop, open RustDesk and enter the ID it shows.", 15, MUTED, false);
-        EditText device = field(content, "Your laptop’s RustDesk ID",
-            getPreferences(MODE_PRIVATE).getString("remoteLaptopId", ""));
-        device.setSingleLine();
+        addText(content, "See your Mac screen and use its apps from your phone.", 16, INK, false);
+        addText(content, "Connect both devices to the same Tailscale network and turn on Screen Sharing on your Mac.", 15, MUTED, false);
+        var preferences = getPreferences(MODE_PRIVATE);
+        EditText address = field(content, "Mac’s Tailscale IP or full name",
+            preferences.getString("remoteMacTailscaleAddress", ""));
+        address.setSingleLine();
+        address.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Remote laptop").setView(scroll(content))
             .setNegativeButton("Close", null).create();
-        addButton(content, "Connect in RustDesk", true, () -> {
-            String id = configuredLaptopId(device);
-            if (id.isEmpty()) return;
-            storeLaptopId(id);
-            var destination = new Uri.Builder().scheme("rustdesk").authority("connection")
-                .appendPath("new").appendPath(id).build();
-            var connection = new Intent(Intent.ACTION_VIEW, destination).setPackage("com.carriez.flutter_hbb");
+        addButton(content, "Control Mac", true, () -> {
+            String host = value(address).toLowerCase(java.util.Locale.ROOT);
+            if (!isTailscaleMacAddress(host)) {
+                address.setError("Enter your Mac’s Tailscale IPv4 address or full .ts.net name.");
+                return;
+            }
+            preferences.edit().putString("remoteMacTailscaleAddress", host).apply();
+            // Builder.authority escapes the port separator, which AVNC rejects.
+            Uri destination = Uri.parse("vnc://" + host + ":5900/");
+            Intent connection = new Intent(Intent.ACTION_VIEW, destination).setPackage("com.gaurav.avnc");
             try {
                 startActivity(connection);
                 dialog.dismiss();
             } catch (android.content.ActivityNotFoundException | SecurityException error) {
-                new AlertDialog.Builder(this).setTitle("RustDesk is needed on this phone")
-                    .setMessage("Your laptop ID is saved. Install the official Android client, then return here and tap Connect in RustDesk.")
-                    .setPositiveButton("Open official download", (d, which) -> openRustDeskDownload())
+                new AlertDialog.Builder(this).setTitle("Open AVNC to control your Mac")
+                    .setMessage("Your Mac address is saved. Install AVNC from Google Play, then tap Control Mac again.")
+                    .setPositiveButton("Open Google Play", (d, which) -> openAvncStore())
                     .setNegativeButton("Close", null).show();
             }
         });
-        addButton(content, "Save laptop ID", false, () -> {
-            String id = configuredLaptopId(device);
-            if (!id.isEmpty()) {
-                storeLaptopId(id);
-                Toast.makeText(this, "Laptop ID saved.", Toast.LENGTH_SHORT).show();
-            }
+        addButton(content, "Get AVNC on Google Play", false, this::openAvncStore);
+        addButton(content, "Get Tailscale on Google Play", false, () -> launch(new Intent(Intent.ACTION_VIEW,
+            Uri.parse("https://play.google.com/store/apps/details?id=com.tailscale.ipn"))));
+        if (!value(address).isEmpty()) addButton(content, "Forget Mac address", false, () -> {
+            preferences.edit().remove("remoteMacTailscaleAddress").apply();
+            address.setText("");
         });
-        addButton(content, "RustDesk download and setup", false, this::openRustDeskDownload);
-        if (!value(device).isEmpty()) addButton(content, "Forget laptop ID", false, () -> {
-            getPreferences(MODE_PRIVATE).edit().remove("remoteLaptopId").apply();
-            dialog.dismiss();
-        });
+        addButton(content, "Send a Mac job", false, this::chooseMacJob);
+        addButton(content, "View Mac jobs", false, this::showMacPlanJobs);
         dialog.show();
         dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
     }
 
-    private String configuredLaptopId(EditText device) {
-        String id = value(device).replaceAll("\\s+", "");
-        if (id.matches("[A-Za-z0-9][A-Za-z0-9_-]{2,31}")) return id;
-        device.setError("Enter the device ID shown in RustDesk.");
-        return "";
+    private static boolean isTailscaleMacAddress(String host) {
+        String dnsLabel = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
+        if (host.matches(dnsLabel + "\\." + dnsLabel + "\\.ts\\.net")) return true;
+        if (!host.matches("100(?:\\.(?:0|[1-9][0-9]{0,2})){3}")) return false;
+        String[] octets = host.split("\\.");
+        int second = Integer.parseInt(octets[1]);
+        return second >= 64 && second <= 127 && Integer.parseInt(octets[2]) <= 255
+            && Integer.parseInt(octets[3]) <= 255;
     }
 
-    private void storeLaptopId(String id) {
-        getPreferences(MODE_PRIVATE).edit().putString("remoteLaptopId", id).apply();
-    }
-
-    private void openRustDeskDownload() {
-        launch(new Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/rustdesk/rustdesk/releases/latest")));
+    private void openAvncStore() {
+        launch(new Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=com.gaurav.avnc")));
     }
 
     private AssistantReply suggestPrep(AssistantCommand command) {

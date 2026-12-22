@@ -1,6 +1,6 @@
-# Opportunity Desk
+# Jeevan Desk
 
-A native Android planner for finding time to pursue hackathons, internships, scholarships, and personal goals.
+Voice control for your Mac and a planner for your Mac and Android. Say **“Jeevan”** to open apps, work with your schedule, or turn an opportunity into tasks.
 
 ## Download
 
@@ -10,9 +10,17 @@ A native Android planner for finding time to pursue hackathons, internships, sch
 
 ## Use it
 
+Jeevan's Aurora theme uses a graphite-and-violet Mac workspace, a matching Android palette, and animated voice halos that change with listening, thinking, and speaking. Motion follows the system's reduced-motion setting. The native design takes cues from [BoardUI](https://boardui.com/) for the schedule and grouped workspace, [Kobra](https://kobra.systems/) for compact agent controls, and [beUI](https://beui.dev/) and [Transitions](https://transitions.dev/) for state-driven motion. [Bencho](https://bencho.dev/) and [Evil Charts](https://evilcharts.com/) are references for interactive planning and progress displays.
+
+- On Mac, choose **Desktop voice control** to open Jeevan Desktop Control. Follow the microphone, screen, and Accessibility setup, then try the push-to-talk shortcut in its menu. Start with a dry run to preview an action. The source and Mac build steps are in [desktop/mac/desktop-control](desktop/mac/desktop-control/JEEVAN.md).
+- Select **Start chat** or say **“Let’s chat”** for a conversation with Gemini, including follow-up questions in English, Hindi or Hinglish. **End chat** clears the conversation from Jeevan. Gemini receives the chat text and recent turns. Saved plans, notes and calendar data stay in Jeevan.
+- Open **Memory** to see your saved notes. Say or type **“Remember that I study best after lunch,”** then later ask **“What do you remember about lunch?”** Ask **“What’s my plan?”** to check your work list and priorities.
+- Memory includes **Personality**, **Plans**, **Schedule**, and **Notes**. Say **“I study best after lunch”** to record that preference, or **“Save in plan Hackathon: draft the demo”** to file a note in a named plan. Use **File a note** to create another folder. Memory notes can sync using the existing linked notes folder. Open **Schedule** for the current calendar and upcoming work; on Mac, confirmed calendar changes refresh the schedule.
+- On Mac, Jeevan launches into the menu bar after setup. With local wake enabled and microphone and speech permissions granted, say **“Jeevan”** to start a background conversation. A small, fixed voice indicator displays Listening, Thinking, or Speaking while the main window is closed. Say **“Goodbye”** to end it. Say **“Show my plan”**, **“Show my schedule”**, or **“Show my memory”** to open the appropriate view. You can also choose **Open Jeevan** from the menu-bar icon. When the process is fully quit, macOS Vocal Shortcuts are needed to launch it by name.
+
 - To enroll once for Android and Mac, save your name and enroll your voice on either device. Link the same shared plan on both devices. On Android open **Desk settings → Connect phone / laptop**. On Mac open **Connect phone**. Choose **Transfer name and voice → Share my profile** on the enrolled device, let the file sync, then choose **Use transfer code** on the other device and enter the code shown. The linked file carries an encrypted copy of your name and voice embeddings. Keep the code private. On Mac, install the voice matching runtime once. Set up **“Hey G One”** in macOS Vocal Shortcuts if you want wake-by-voice.
 - Open **Workload manager** under **Today → Planning** on Android or in the Mac sidebar. Say **“Manage my work”** to ask for it. Android groups committed opportunities, active weekly goals, and work-list tasks, then suggests non-overlapping next actions around your calendar and tracked blocks. Considering opportunities stay available for a decision. On Mac the manager shows priorities from the attached phone plan plus the Mac work list. Say **“Start my next task”**, then **“Confirm focus”** to run a focus timer on Mac.
-- Say **“Plan this: build a small demo, then apply for internships.”** You can also say **“Plan this”** and dictate on the next turn. Review the draft and save one action per line to add it to your workload. On Mac, press **Control–Option–Command–P** while G One is running, click **Plan from screen**, or ask **“Plan from screen.”** Drag over the text to read it on-device and review it before saving. macOS may request screen capture permission.
+- Say **“Plan this: build a small demo, then apply for internships.”** You can also say **“Plan this”** and dictate on the next turn. Review the draft and save one action per line to add it to your workload. On Mac, press **Option–P** while Jeevan is running, click **Plan from screen**, or say **“Plan from screen.”** Drag over the event or text to read it on-device. Say **“Add this to my schedule”** to create a calendar draft from the selected event, then confirm the name, date and time before saving. If a time is missing, Jeevan asks for it. macOS may request screen capture permission.
 - On Mac, say **“Update my plan”** and dictate your tasks. G One reads the draft back. Say **“Save plan”** to add the tasks to your Mac work list, **“Save and share plan”** to also update your linked plan, or **“Cancel plan”** to discard the draft. Say **“Review plan”** to open the editor.
 - On Macs with Apple Intelligence available, G One uses the on-device model to understand conversational requests for plans, schedules, notes, focus, Dhun, and supported Mac actions. It reads back a new plan draft before saving. Voice matching and approval for Mac Shortcuts still apply.
 - Ask G One to add an appointment to your Mac calendar, including its title, day, and time. It reads back the event and duration before asking you to confirm. Confirmed events go to your default macOS calendar.
@@ -66,6 +74,11 @@ The app stores entries on your device and requires no account or model API. Cale
 
 ## Phone and laptop
 
+On Android, open **Remote laptop** for two ways to use your Mac:
+
+- **Control Mac** opens your Mac screen in AVNC over your Tailscale connection.
+- **Send a Mac job** queues a plan brief or opens Calculator, Calendar, Notes, or Reminders. Choose **Send now** or **Schedule** and check the result under **View Mac jobs**. You can also say **“Open Calculator on my Mac”** in the Android assistant and review the job before sending it. The paired Mac must be reachable over your private network to accept the job. Accepted jobs run when Jeevan Desk is open and the Mac is awake.
+
 1. In Android, go to **Desk settings → Connect phone / laptop → Export handoff file**. Optional mood and energy notes are excluded by default.
 2. Save the JSON to a shared location you control. Choose **Link a shared handoff** on Android and **Connect phone → Choose shared plan** in G One on Mac. They use the file for opportunities, goals, tracked blocks, focus targets, and progress. Ask the Mac assistant **“Show my prep plan”** or **“Review my progress.”**
 3. To edit the shared plan on your laptop, open the file in the desktop companion and choose **Save changes**. Tap **Refresh linked plan** on Android for laptop edits. To share Android changes back, tap **Update linked plan** when the document provider grants write access. For providers that only grant read access, export a new copy.
@@ -90,9 +103,11 @@ Run `install-voice-matching.command` from the Mac download. It requires Python 3
 
 ### Quick controls on Mac
 
-Press **Option–Space** while Jeevan is running, click **Quick controls**, or say **“Open quick controls”** after Jeevan starts listening. Choose what to open, or press Escape to dismiss it. The menu offers screen reading, event planning, the weekly schedule, and the work list.
+Press **Option–Space** while Jeevan is running, click **Quick controls**, or say **“Open quick controls”** after Jeevan starts listening. Choose what to open, or press Escape to dismiss it. The menu offers desktop voice control, screen reading, event planning, the weekly schedule, and the work list. You can also say **“Open desktop voice control”** to open the Freefall-based companion.
 
 Choose **Turn on quiet mode** from Quick controls or say **“Quiet mode”** for on-screen replies. Say **“Speak again”** to restore spoken replies. For **“Scroll down”**, Jeevan sends one Page Down to the app you were using before you woke Jeevan. This needs macOS Accessibility access and a window that handles Page Down. Say **“Scroll down in Jeevan”** to scroll its reply instead. Say **“Open”** followed by the name of an app in Applications.
+
+Say **“Click the Show Details button”** to find a uniquely named, enabled button in the focused window of the app you were using. Jeevan names the button and app. Say **“Confirm button press”** or **“Cancel.”** This uses macOS Accessibility on your Mac. Sessions without a verified owner voice require Mac authentication for a press. The target preview is inspired by Freefall. [Freefall](https://github.com/walidboulanouar/freefall)
 
 ### Fit work before a fixed event
 
@@ -112,16 +127,28 @@ The ZIP is locally signed and has no Apple Developer ID notarization. If macOS b
 
 ## Control your laptop from Android
 
-1. Install [RustDesk](https://github.com/rustdesk/rustdesk/releases/latest) on the laptop and your phone. The desktop companion's **Remote access setup** button opens the setup guide.
-2. Open RustDesk on your laptop. Follow the [macOS setup guide](https://rustdesk.com/docs/en/client/mac/) if you need to grant screen recording and keyboard or mouse access.
-3. On Android, open **Desk settings → Remote laptop**, enter the laptop's RustDesk ID, and tap **Connect in RustDesk**. You can also open **Connect phone / laptop → Control laptop from phone** or ask G One “Connect to my laptop.”
-4. Approve the connection or authenticate in RustDesk. Opportunity Desk only stores the laptop ID locally. RustDesk handles authentication and the remote session.
+1. Install Tailscale on [Mac](https://tailscale.com/docs/install/mac) and [Android](https://tailscale.com/docs/install/android), then sign in to the same private Tailscale network. Install [AVNC from Google Play](https://play.google.com/store/apps/details?id=com.gaurav.avnc) on Android.
+2. On Mac, open **System Settings → General → Sharing → Screen Sharing**. Set **Allow access for** to **Only these users** and select your Mac account. Leave **Anyone may request permission to control screen** and the legacy VNC password option off. Keep access on your private network, without forwarding the screen-sharing port on your router. See [Apple’s Screen Sharing guide](https://support.apple.com/guide/mac-help/mh11848/mac).
+3. On Android, open **Desk settings → Remote laptop**, enter the Mac’s Tailscale IPv4 address or full `.ts.net` name, then tap **Control Mac**. Sign in to the Mac in AVNC if prompted. Jeevan stores the address on your phone and AVNC handles authentication.
+4. Leave the Mac on, awake, and online. Disable Wi-Fi on your phone, confirm Tailscale is connected over mobile data, then open Finder from AVNC to test screen and input control.
 
 ## Private account sync
 
 On Mac, open **Connect phone → Private account sync → Start private sync**. On Android, open **Desk settings → Connect phone / laptop → Private account sync** and paste the Mac's pairing code. The code is an account credential. Keep it private.
 
 Both devices use the same private Wi-Fi or LAN. Leave Jeevan open on the Mac. Android checks for changes while its app is open, including when you reopen it. The account syncs work lists, opportunities, goals, focus blocks, targets and completed sessions. Mood check-ins, notes, voice profiles and API keys remain outside account sync. There is no model API in this connection. The Mac runs the host using Python 3 and the system OpenSSL. If the Mac's LAN address changes, restart private sync and pair with its new code.
+
+On a paired Android phone, open **Private account sync → Ask Mac to prepare my plan**, or tell the phone assistant **“Ask my Mac to prepare my plan.”** The Mac can prepare a brief from the latest synced workload while you’re away from its keyboard. Keep the Mac awake with Jeevan Desk and private sync running. The phone needs private network access to the paired Mac.
+
+For a later run, open **Private account sync → Mac scheduled jobs** or say **“Schedule a Mac plan brief.”** Pick a time and return to **Mac scheduled jobs** to read the result. Jobs due during sleep run when the Mac wakes and the sync host is running.
+
+On Mac, open **Scheduled jobs** to queue a plan brief or enter a Gemini research question. Connect and test your key using **Gemini setup** before scheduling research. The scheduled research sends the question you entered to Gemini.
+
+Use **Sleep Jeevan** to pause the conversation. Click **Wake Jeevan** or say **“Jeevan”** if wake by name is enabled. Scheduled jobs still run while the assistant is sleeping. Turn on **Keep this Mac available while Jeevan is open** in **Scheduled jobs** to prevent idle system sleep while allowing the display to turn off.
+
+For closed-lid operation on a MacBook, connect power, an external display, and an external keyboard and mouse. Confirm macOS stays awake after you close the lid. Otherwise, leave the lid open and let the display turn off while Jeevan works. See [Apple’s external display guidance](https://support.apple.com/en-us/102501).
+
+To try waking the sleeping Mac from Android, sync once while the Mac is awake. Open **Private account sync → Wake my Mac** or say **“Wake my Mac”** on your paired phone while it is on the same local network. Android sends a Wake-on-LAN packet and checks for the authenticated Jeevan service before opening the job list. Wake depends on your Mac, network hardware, connection and macOS **Wake for network access** setting. [Apple’s wake settings](https://support.apple.com/guide/mac-help/share-your-mac-resources-when-its-in-sleep-mh27905/mac)
 
 ## Web research and brainstorming
 

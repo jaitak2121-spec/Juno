@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import Carbon.HIToolbox
 import ScreenCaptureKit
 
@@ -29,7 +30,7 @@ final class ScreenPlanHotKey {
             }
         }
         guard InstallEventHandler(GetApplicationEventTarget(), callback, 1, &event, context, &handler) == noErr else { return nil }
-        let modifiers = quickControls ? optionKey : cmdKey | optionKey | controlKey
+        let modifiers = optionKey
         guard RegisterEventHotKey(keyCode, UInt32(modifiers),
                                   EventHotKeyID(signature: signature, id: keyCode), GetApplicationEventTarget(), 0, &hotKey) == noErr else {
             if let handler { RemoveEventHandler(handler) }
@@ -45,18 +46,73 @@ final class ScreenPlanHotKey {
 }
 
 enum AppNavigation {
+    // Window fallbacks adapted from Freefall's AXNode.allWindows (see Freefall-LICENSE).
+    private static func attribute<T>(_ element: AXUIElement, _ name: String) -> T? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
+        return value as? T
+    }
+
+    static func button(named name: String, in pid: pid_t) -> AXUIElement? {
+        let application = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(application, 0.4)
+        let focused: AXUIElement? = attribute(application, kAXFocusedUIElementAttribute)
+        let focusedWindow: AXUIElement? = attribute(application, kAXFocusedWindowAttribute)
+        let mainWindow: AXUIElement? = attribute(application, kAXMainWindowAttribute)
+        let elementWindow: AXUIElement? = focused.flatMap { attribute($0, kAXWindowAttribute) }
+        var windows: [AXUIElement] = attribute(application, kAXWindowsAttribute) ?? []
+        let children: [AXUIElement] = attribute(application, kAXChildrenAttribute) ?? []
+        for child in children where attribute(child, kAXRoleAttribute) == kAXWindowRole {
+            if !windows.contains(where: { CFEqual($0, child) }) { windows.append(child) }
+        }
+        guard let window = focusedWindow ?? mainWindow ?? elementWindow ?? (windows.count == 1 ? windows.first : nil)
+        else { return nil }
+        var pending = [window]
+        var match: AXUIElement?
+        var remaining = 2_000
+        while let element = pending.popLast() {
+            guard remaining > 0 else { return nil }
+            remaining -= 1
+            let role: String? = attribute(element, kAXRoleAttribute)
+            if role == kAXButtonRole {
+                let enabled: Bool? = attribute(element, kAXEnabledAttribute)
+                let title: String? = attribute(element, kAXTitleAttribute)
+                let description: String? = attribute(element, kAXDescriptionAttribute)
+                let labels = [title, description].compactMap { $0 }
+                if enabled != false, labels.contains(where: {
+                    $0.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(name) == .orderedSame
+                }) {
+                    var actions: CFArray?
+                    if AXUIElementCopyActionNames(element, &actions) == .success,
+                       (actions as? [String])?.contains(kAXPressAction) == true {
+                        if let match, !CFEqual(match, element) { return nil }
+                        match = element
+                    }
+                }
+            }
+            if let children: [AXUIElement] = attribute(element, kAXChildrenAttribute) {
+                guard children.count + pending.count <= remaining else { return nil }
+                pending.append(contentsOf: children)
+            }
+        }
+        return match
+    }
+
     static func pageKey(up: Bool, down: Bool) -> CGEvent? {
         CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(up ? kVK_PageUp : kVK_PageDown), keyDown: down)
     }
 
     static func application(named name: String) -> URL? {
         let workspace = NSWorkspace.shared
-        if let identifier = DeskCommand.appIDs[name], let url = workspace.urlForApplication(withBundleIdentifier: identifier) {
-            return url
-        }
         let query = name.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".!?")))
         guard !query.isEmpty else { return nil }
-        let directories = ["/Applications", "/System/Applications", "/System/Applications/Utilities",
+        if let identifier = DeskCommand.appIDs[query.lowercased()],
+           let url = workspace.urlForApplication(withBundleIdentifier: identifier) { return url }
+        let running = workspace.runningApplications.filter {
+            $0.localizedName?.caseInsensitiveCompare(query) == .orderedSame && $0.bundleURL != nil
+        }
+        if running.count == 1 { return running.first?.bundleURL }
+        let directories = ["/Applications", "/System/Applications", "/System/Applications/Utilities", "/System/Library/CoreServices",
                            FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications").path]
         let matches = directories.flatMap { directory in
             (try? FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: directory),

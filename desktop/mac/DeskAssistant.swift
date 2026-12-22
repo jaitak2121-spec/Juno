@@ -15,8 +15,8 @@ final class DeskWindow: NSWindow {
 final class VoicePanel: NSView {
     override func makeBackingLayer() -> CALayer {
         let layer = CAGradientLayer()
-        layer.colors = [NSColor(srgbRed: 0.047, green: 0.13, blue: 0.20, alpha: 1).cgColor,
-                        NSColor(srgbRed: 0.027, green: 0.063, blue: 0.109, alpha: 1).cgColor]
+        layer.colors = [NSColor(srgbRed: 0.105, green: 0.09, blue: 0.15, alpha: 1).cgColor,
+                        NSColor(srgbRed: 0.046, green: 0.043, blue: 0.075, alpha: 1).cgColor]
         layer.startPoint = CGPoint(x: 0, y: 1)
         layer.endPoint = CGPoint(x: 1, y: 0)
         return layer
@@ -25,14 +25,33 @@ final class VoicePanel: NSView {
 
 final class DeskSurface: NSView {
     override func draw(_ dirtyRect: NSRect) {
-        NSColor(srgbRed: 0.041, green: 0.085, blue: 0.133, alpha: 1).setFill()
+        NSColor(srgbRed: 0.043, green: 0.041, blue: 0.064, alpha: 1).setFill()
         dirtyRect.fill()
     }
 }
 
+final class AgendaDocument: NSView {
+    override var isFlipped: Bool { true }
+}
+
 @MainActor
 final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AVSpeechSynthesizerDelegate, WKNavigationDelegate {
-    private let settings = UserDefaults.standard
+    fileprivate struct TaskCompletion: Codable {
+        let id: String
+        let title: String
+    }
+
+    private struct ScheduledJob: Codable {
+        let id: UUID
+        let due: Date
+        let query: String
+        var result: String?
+        var started = false
+
+        var title: String { query.isEmpty ? "Prepare plan brief" : "Research with Gemini" }
+    }
+
+    private let settings: UserDefaults
     private let audio = AVAudioEngine()
     private let speaker = AVSpeechSynthesizer()
     private var utteranceID: ObjectIdentifier?
@@ -46,7 +65,12 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
     private var timeout: Timer?
     private var silence: Timer?
     private var wake: DispatchWorkItem?
-    private var pendingWake: UUID?
+    private var backgroundVoice = false
+    private var appOpeningRequest: UUID?
+    private var selectedScreenContext: (text: String, expires: Date)?
+    private var statusItem: NSStatusItem?
+    private lazy var voiceIndicator = AssistantVoiceIndicator()
+    private var canContinueVoice: Bool { active && (backgroundVoice || NSApp.isActive) }
     private var armWakeWork: DispatchWorkItem?
     private var wakeSuspended = false
     private lazy var wakeListener = WakeListener(onWake: { [weak self] in self?.wakeFromIdle() },
@@ -55,7 +79,11 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         self?.interruptReply()
     }, onStatus: { _ in })
     private var interpretation: Task<Void, Never>?
+    private var geminiChat = false
+    private var geminiConversation: [GeminiAdvice.Exchange] = []
     private var active = false
+    private var assistantSleeping = false
+    private var availabilityActivity: NSObjectProtocol?
     private var requestingPermission = false
     private var calendarRequest: UUID?
     private var voiceTest = false
@@ -66,21 +94,45 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
     private var ownerRequest: UUID?
     private var ownerSamples: [[Double]]?
     private var enrollingGuest: String?
+    private var enrollmentWaitingForFocus = false
     private var voiceCapture: VoiceCapture?
     private var verification: UUID?
     private var rejectedCommand: String?
     private var pendingFocus: (DeskPlan.Project?, Date)?
+    private var pendingTaskCompletion: (task: DeskPlan.Project, expires: Date)?
+    private var pendingButtonPress: (app: NSRunningApplication, element: AXUIElement, label: String, expires: Date)?
+    private var awaitingAppName = false
     private var projectLink: (URL, Date)?
     private var focusTimer: Timer?
-    private var focusSession: (id: String, title: String, step: String, start: Date, file: URL?)?
+    private var focusSession: (id: String, title: String, step: String, start: Date, file: URL?, task: DeskPlan.Project?)?
     private var flushingFocus = false
     private var runningShortcut = false
     private var timers: [Timer] = []
+    private var jobsTimer: Timer?
+    private var runningJob: UUID?
+    private lazy var jobsButton = NSButton(title: "Scheduled jobs", target: self, action: #selector(showScheduledJobs))
+    private lazy var geminiButton = NSButton(title: "Gemini setup", target: self, action: #selector(showGeminiSetup))
+    private lazy var chatButton = NSButton(title: "Start chat", target: self, action: #selector(toggleGeminiChat))
+    private let jobStatus = NSTextField(wrappingLabelWithString: "")
     private var window: NSWindow?
     private let orb = AssistantOrb()
     private let phaseLabel = NSTextField(labelWithString: AssistantPhase.standby.rawValue)
+    private let phaseDot = NSImageView()
     private let status = NSTextField(wrappingLabelWithString: "Microphone off")
     private let heard = NSTextField(wrappingLabelWithString: "")
+    private let agendaRows = NSStackView()
+    private let agendaPermission = NSTextField(wrappingLabelWithString: "")
+    private let priorityTitle = NSTextField(wrappingLabelWithString: "")
+    private let priorityDetail = NSTextField(wrappingLabelWithString: "")
+    private lazy var agendaRange = NSSegmentedControl(labels: ["Today", "Next 7 days"], trackingMode: .selectOne,
+                                                     target: self, action: #selector(selectAgendaRange))
+    private lazy var agendaCalendar = NSButton(title: "Connect Calendar", target: self, action: #selector(openAgendaCalendar))
+    private lazy var focusNext = NSButton(title: "Start focus…", target: self, action: #selector(reviewNextFocus))
+    private lazy var markDone = NSButton(title: "Mark done", target: self, action: #selector(markPriorityDone))
+    private lazy var undoDone = NSButton(title: "Undo", target: self, action: #selector(undoDoneClicked))
+    private let lastCompleted = NSTextField(wrappingLabelWithString: "")
+    private lazy var completionRow = NSStackView(views: [lastCompleted, undoDone])
+    private lazy var quietToggle = NSButton(checkboxWithTitle: "Quiet mode", target: self, action: #selector(toggleWorkspaceQuiet))
     private lazy var searchSuggestions: WKWebView = {
         let configuration = WKWebViewConfiguration()
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
@@ -92,6 +144,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         return view
     }()
     private let reply = NSTextView()
+    private let desktopCommandField = NSTextField(string: "")
     private lazy var approveVoice = NSButton(title: "Review command and authenticate", target: self,
                                            action: #selector(approveRejectedCommand))
     private var availableUpdate: AppUpdate?
@@ -115,8 +168,14 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
     private let updateTitle = NSTextField(labelWithString: "")
     private let updateBanner = NSView()
     private lazy var listen = NSButton(title: "Start listening", target: self, action: #selector(toggleListening))
-    private let railInk = NSColor(srgbRed: 0.055, green: 0.12, blue: 0.22, alpha: 1)
-    private let railTint = NSColor(srgbRed: 0.59, green: 0.92, blue: 0.99, alpha: 1)
+    private lazy var sleepButton = NSButton(title: "Sleep Jeevan", target: self, action: #selector(toggleAssistantSleep))
+    private let railInk = NSColor(srgbRed: 0.065, green: 0.05, blue: 0.11, alpha: 1)
+    private let railTint = NSColor(srgbRed: 0.79, green: 0.69, blue: 1, alpha: 1)
+
+    init(settings: UserDefaults = .standard) {
+        self.settings = settings
+        super.init()
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         speaker.delegate = self
@@ -128,25 +187,42 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         workspace.addObserver(self, selector: #selector(suspendWake), name: NSWorkspace.willSleepNotification, object: nil)
         workspace.addObserver(self, selector: #selector(resumeWake), name: NSWorkspace.didWakeNotification, object: nil)
         buildWindow()
-        showWindow()
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        item.button?.image = NSImage(systemSymbolName: "waveform.circle", accessibilityDescription: "Jeevan")
+        let menu = NSMenu()
+        for (title, action) in [("Open Jeevan", #selector(openFromMenu)), ("Start listening", #selector(listenFromMenu)), ("Sleep Jeevan", #selector(sleepFromMenu))] {
+            let row = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            row.target = self
+            menu.addItem(row)
+        }
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Quit Jeevan", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        item.menu = menu
+        statusItem = item
+        NotificationCenter.default.addObserver(self, selector: #selector(calendarChanged(_:)),
+                                               name: .EKEventStoreChanged, object: events)
         screenPlanHotKey = ScreenPlanHotKey { [weak self] in self?.captureScreenPlan() }
         quickControlsHotKey = ScreenPlanHotKey(quickControls: true) { [weak self] in self?.showQuickControls() }
         checkForUpdate()
         if settings.bool(forKey: "privateSyncEnabled") { try? startPrivateSync() }
+        refreshDashboard()
+        updateJobs()
+        updateAvailability()
         flushFocusLogs()
         if !settings.bool(forKey: "voiceSetupSeen") {
             settings.set(true, forKey: "voiceSetupSeen")
+            showWindow()
             showSetup()
         }
         scheduleWake()
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
-        if pendingWake != nil {
-            pendingWake = nil
-            startListening(wakeResponse: true)
+        if enrollmentWaitingForFocus {
+            startEnrollmentIfFocused()
         }
         checkForUpdate()
+        refreshDashboard()
         scheduleWake()
     }
 
@@ -176,6 +252,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        if let availabilityActivity { ProcessInfo.processInfo.endActivity(availabilityActivity) }
         accountHost.stop()
         wakeListener.disarm()
         interruptListener.disarm()
@@ -185,7 +262,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        showWindow()
+        if !backgroundVoice { showWindow() }
         scheduleWake()
         return true
     }
@@ -213,27 +290,17 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
            front.processIdentifier != ProcessInfo.processInfo.processIdentifier { screenSourceApp = front }
         armWakeWork?.cancel()
         wakeListener.disarm()
-        let activation = UUID()
-        pendingWake = activation
-        showWindow()
-        guard pendingWake == activation else { return }
-        if NSApp.isActive {
-            pendingWake = nil
-            startListening(wakeResponse: true)
-            return
-        }
-        setPhase(.waking, "Wake phrase detected · opening Jeevan")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
-            guard let self, self.pendingWake == activation else { return }
-            self.pendingWake = nil
-            self.setPhase(.standby, "Wake phrase detected · Jeevan couldn’t come to the front")
-            self.setReply("Bring Jeevan to the front or click Start listening.")
-            self.scheduleWake()
-        }
+        buildWindow()
+        backgroundVoice = true
+        startListening(wakeResponse: true)
     }
 
+    @objc private func openFromMenu() { showWindow() }
+    @objc private func listenFromMenu() { wakeFromIdle() }
+    @objc private func sleepFromMenu() { sleepAssistant() }
+
     func applicationDidResignActive(_ notification: Notification) {
-        if active && !requestingPermission { stop("Microphone off · window inactive") }
+        if active && !backgroundVoice && !requestingPermission { stop("Microphone off · window inactive") }
         else { scheduleWake() }
     }
 
@@ -258,16 +325,16 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
     @objc private func resumeWake() {
         wakeSuspended = false
         scheduleWake()
+        updateJobs()
     }
 
     private func scheduleWake() {
         armWakeWork?.cancel()
         guard settings.bool(forKey: "localWakeEnabled") else { return }
         let work = DispatchWorkItem { [weak self] in
-            guard let self, !self.active, !self.requestingPermission, !self.scanningImage,
-                  self.utteranceID == nil, self.pendingWake == nil,
-                  !self.wakeSuspended, !NSApp.isHidden, NSApp.modalWindow == nil,
-                  self.window?.isVisible == true || self.window?.isMiniaturized == true else { return }
+            guard let self, !self.active, !self.requestingPermission, !self.scanningImage, !self.enrollmentWaitingForFocus,
+                  self.utteranceID == nil,
+                  !self.wakeSuspended, NSApp.modalWindow == nil else { return }
             self.wakeListener.arm()
         }
         armWakeWork = work
@@ -276,7 +343,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
 
     func verifyWindow(snapshot: String? = nil, phase: AssistantPhase = .standby) -> Bool {
         buildWindow()
-        guard let window, let content = window.contentView, window.title == "G One", listen.title == "Start listening" else {
+        guard let window, let content = window.contentView, window.title == "Jeevan Desk", listen.title == "Start listening" else {
             return false
         }
         for voicePhase in AssistantPhase.allCases {
@@ -294,12 +361,40 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         return true
     }
 
+    func verifyTaskCompletion() -> Bool {
+        settings.set("First test task\nSecond test task", forKey: "workList")
+        refreshDashboard()
+        guard markDone.isEnabled else { return false }
+        runTurn("What's my plan?")
+        guard reply.string.contains("First test task"), reply.string.contains("Second test task") else { return false }
+        handle(DeskCommand.parse("I completed this task"))
+        guard pendingTaskCompletion?.task.title == "First test task", taskCompletions.isEmpty else { return false }
+        runTurn("Yes, mark that task as complete")
+        guard priorityTitle.stringValue == "Second test task", taskCompletions.last?.title == "First test task" else { return false }
+        undoDoneClicked()
+        guard priorityTitle.stringValue == "First test task", taskCompletions.isEmpty else { return false }
+        markPriorityDone()
+        return priorityTitle.stringValue == "Second test task" && taskCompletions.last?.title == "First test task"
+    }
+
+    func verifyScheduledJobs() -> Bool {
+        let now = Date()
+        scheduledJobs = [ScheduledJob(id: UUID(), due: now.addingTimeInterval(-30), query: ""),
+                         ScheduledJob(id: UUID(), due: now.addingTimeInterval(600), query: "")]
+        updateJobs()
+        defer { jobsTimer?.invalidate() }
+        sleepAssistant()
+        return scheduledJobs.first?.result?.contains("Second test task") == true &&
+            scheduledJobs.last?.result == nil && jobsTimer != nil &&
+            phaseLabel.stringValue == "Sleeping" && sleepButton.title == "Wake Jeevan"
+    }
+
     private func buildWindow() {
         guard window == nil else { return }
-        let frame = NSRect(x: 0, y: 0, width: 850, height: 660)
+        let frame = NSRect(x: 0, y: 0, width: 1150, height: 720)
         let window = DeskWindow(contentRect: frame, styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-        window.title = "G One"
-        window.minSize = NSSize(width: 680, height: 600)
+        window.title = "Jeevan Desk"
+        window.contentMinSize = NSSize(width: 900, height: 595)
         window.appearance = NSAppearance(named: .darkAqua)
         window.isReleasedWhenClosed = false
         window.delegate = self
@@ -308,15 +403,15 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         sidebar.wantsLayer = true
         sidebar.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(sidebar)
-        let symbol = NSImageView(image: NSImage(systemSymbolName: "hexagon.circle", accessibilityDescription: nil) ?? NSImage(size: .zero))
-        symbol.symbolConfiguration = .init(pointSize: 26, weight: .medium)
-        symbol.contentTintColor = railTint
-        symbol.translatesAutoresizingMaskIntoConstraints = false
-        symbol.widthAnchor.constraint(equalToConstant: 42).isActive = true
-        symbol.heightAnchor.constraint(equalToConstant: 42).isActive = true
-        let title = NSTextField(labelWithString: "G One")
-        title.font = .systemFont(ofSize: 29, weight: .bold)
+        let title = NSTextField(labelWithString: "Jeevan")
+        title.font = .systemFont(ofSize: 24, weight: .semibold)
         title.textColor = .white
+        let brandIcon = NSImageView(image: NSImage(systemSymbolName: "waveform.circle.fill", accessibilityDescription: nil) ?? NSImage())
+        brandIcon.contentTintColor = railTint
+        brandIcon.symbolConfiguration = .init(pointSize: 24, weight: .medium)
+        let brand = NSStackView(views: [brandIcon, title])
+        brand.alignment = .centerY
+        brand.spacing = 9
         status.textColor = railTint
         status.font = .systemFont(ofSize: 13, weight: .medium)
         status.setAccessibilityLabel("Microphone status")
@@ -330,16 +425,14 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         let plan = NSButton(title: "Start my day", target: self, action: #selector(showToday))
         plan.image = NSImage(systemSymbolName: "calendar", accessibilityDescription: nil)
         plan.imagePosition = .imageLeading
-        let week = NSButton(title: "Week schedule", target: self, action: #selector(showWeekSchedule))
-        week.image = NSImage(systemSymbolName: "calendar.badge.clock", accessibilityDescription: nil)
-        week.imagePosition = .imageLeading
         let progress = NSButton(title: "Focus progress", target: self, action: #selector(showFocusProgress))
         progress.image = NSImage(systemSymbolName: "chart.bar", accessibilityDescription: nil)
         progress.imagePosition = .imageLeading
         let work = NSButton(title: "Work list", target: self, action: #selector(openWorkList))
         work.image = NSImage(systemSymbolName: "list.bullet", accessibilityDescription: nil)
         work.imagePosition = .imageLeading
-        let notes = NSButton(title: "Voice notes", target: self, action: #selector(openVoiceNotes))
+        let notes = NSButton(title: "Memory", target: self, action: #selector(openVoiceNotes))
+        notes.toolTip = "Open your saved personal notes"
         notes.image = NSImage(systemSymbolName: "note.text", accessibilityDescription: nil)
         notes.imagePosition = .imageLeading
         let scan = NSButton(title: "Scan image", target: self, action: #selector(scanImage))
@@ -357,47 +450,71 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         let capture = NSButton(title: "Plan from screen", target: self, action: #selector(captureScreenPlan))
         capture.image = NSImage(systemSymbolName: "viewfinder", accessibilityDescription: nil)
         capture.imagePosition = .imageLeading
-        capture.toolTip = "Control–Option–Command–P"
+        capture.toolTip = "Option–P"
         let attach = NSButton(title: "Connect phone", target: self, action: #selector(attachPlan))
         attach.image = NSImage(systemSymbolName: "iphone", accessibilityDescription: nil)
         attach.imagePosition = .imageLeading
-        for item in [plan, week, beforeEvent, progress, work, notes, workload, capture, pastePost, scan, attach] {
+        let freefall = NSButton(title: "Desktop voice control", target: self, action: #selector(openFreefall))
+        freefall.image = NSImage(systemSymbolName: "cursorarrow.rays", accessibilityDescription: nil)
+        freefall.toolTip = "Open Jeevan Desktop Control for push-to-talk and Mac app control."
+        jobsButton.image = NSImage(systemSymbolName: "clock.arrow.circlepath", accessibilityDescription: nil)
+        geminiButton.image = NSImage(systemSymbolName: "sparkles", accessibilityDescription: nil)
+        sleepButton.image = NSImage(systemSymbolName: "moon", accessibilityDescription: nil)
+        sleepButton.imagePosition = .imageLeading
+        sleepButton.isBordered = false
+        sleepButton.alignment = .left
+        sleepButton.font = .systemFont(ofSize: 13, weight: .medium)
+        sleepButton.contentTintColor = railTint
+        sleepButton.heightAnchor.constraint(equalToConstant: 28).isActive = true
+        for item in [progress, work, notes, workload, capture, pastePost, scan, attach, jobsButton, geminiButton, freefall] {
             item.isBordered = false
             item.contentTintColor = railTint
             item.alignment = .left
+            item.imagePosition = .imageLeading
             item.attributedTitle = NSAttributedString(string: item.title, attributes: [
-                .foregroundColor: railTint, .font: NSFont.systemFont(ofSize: 14, weight: .medium)
+                .foregroundColor: NSColor.labelColor, .font: NSFont.systemFont(ofSize: 13, weight: .medium)
             ])
-            item.heightAnchor.constraint(greaterThanOrEqualToConstant: 31).isActive = true
+            item.heightAnchor.constraint(greaterThanOrEqualToConstant: 27).isActive = true
         }
-        let rail = NSStackView(views: [symbol, title, listen, workload, plan, beforeEvent, week, notes, work, progress, capture, pastePost, scan, attach])
+        jobStatus.font = .monospacedSystemFont(ofSize: 10, weight: .medium)
+        jobStatus.textColor = .secondaryLabelColor
+        jobStatus.maximumNumberOfLines = 2
+        func section(_ name: String) -> NSTextField {
+            let label = NSTextField(labelWithString: name)
+            label.font = .systemFont(ofSize: 10, weight: .semibold)
+            label.textColor = .secondaryLabelColor
+            return label
+        }
+        let planning = section("WORKSPACE")
+        let automation = section("AUTOMATION")
+        let tools = section("CAPTURE & DEVICES")
+        let rail = NSStackView(views: [brand, listen, sleepButton, planning, workload, notes, work, progress,
+                                      automation, freefall, jobsButton, jobStatus, geminiButton,
+                                      tools, capture, pastePost, scan, attach])
         rail.orientation = .vertical
         rail.alignment = .leading
-        rail.spacing = 12
-        rail.setCustomSpacing(22, after: title)
-        rail.setCustomSpacing(17, after: listen)
-        rail.setCustomSpacing(4, after: workload)
-        rail.setCustomSpacing(4, after: capture)
-        rail.setCustomSpacing(4, after: pastePost)
-        rail.setCustomSpacing(4, after: plan)
-        rail.setCustomSpacing(4, after: beforeEvent)
-        rail.setCustomSpacing(4, after: week)
-        rail.setCustomSpacing(4, after: progress)
-        rail.setCustomSpacing(4, after: work)
-        rail.setCustomSpacing(4, after: notes)
-        rail.setCustomSpacing(4, after: scan)
+        rail.spacing = 3
+        rail.setCustomSpacing(16, after: brand)
+        rail.setCustomSpacing(10, after: sleepButton)
+        rail.setCustomSpacing(10, after: progress)
+        rail.setCustomSpacing(10, after: geminiButton)
         rail.translatesAutoresizingMaskIntoConstraints = false
         sidebar.addSubview(rail)
 
-        let responseTitle = NSTextField(labelWithString: "Voice assistant")
-        responseTitle.font = .systemFont(ofSize: 26, weight: .bold)
+        let responseTitle = NSTextField(labelWithString: "Assistant")
+        responseTitle.font = .systemFont(ofSize: 25, weight: .semibold)
         let stage = AssistantStage()
         stage.wantsLayer = true
-        let phase = NSStackView(views: [orb, phaseLabel, status])
+        phaseDot.image = NSImage(systemSymbolName: "circle.fill", accessibilityDescription: nil)
+        phaseDot.symbolConfiguration = .init(pointSize: 8, weight: .medium)
+        let phaseLine = NSStackView(views: [phaseDot, phaseLabel])
+        phaseLine.alignment = .centerY
+        phaseLine.spacing = 8
+        let phase = NSStackView(views: [orb, phaseLine, status])
         phase.orientation = .vertical
         phase.alignment = .centerX
         phase.spacing = 4
-        phaseLabel.font = .systemFont(ofSize: 21, weight: .semibold)
+        phaseLabel.font = .monospacedSystemFont(ofSize: 16, weight: .semibold)
         phaseLabel.alignment = .center
         status.alignment = .center
         status.maximumNumberOfLines = 2
@@ -410,11 +527,11 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         responseArea.hasVerticalScroller = true
         responseArea.autohidesScrollers = true
         responseArea.drawsBackground = true
-        responseArea.backgroundColor = NSColor(srgbRed: 0.031, green: 0.075, blue: 0.12, alpha: 1)
+        responseArea.backgroundColor = NSColor(srgbRed: 0.066, green: 0.06, blue: 0.10, alpha: 1)
         responseArea.wantsLayer = true
         responseArea.layer?.cornerRadius = 14
         responseArea.layer?.borderWidth = 1
-        responseArea.layer?.borderColor = NSColor.separatorColor.cgColor
+        responseArea.layer?.borderColor = railTint.withAlphaComponent(0.13).cgColor
         reply.isEditable = false
         reply.isSelectable = true
         reply.drawsBackground = false
@@ -434,6 +551,8 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         let setup = NSButton(title: "Voice setup", target: self, action: #selector(showSetup))
         let help = NSButton(title: "Quick controls", target: self, action: #selector(showQuickControls))
         help.toolTip = "Option–Space"
+        help.keyEquivalent = " "
+        help.keyEquivalentModifierMask = .option
         for item in [setup, help] {
             item.isBordered = false
             item.attributedTitle = NSAttributedString(string: item.title, attributes: [
@@ -459,37 +578,65 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         approveVoice.isHidden = true
         temporaryVoiceLabel.isHidden = true
         temporaryVoiceLabel.font = .systemFont(ofSize: 13, weight: .semibold)
-        let workspace = NSStackView(views: [top, updateBanner, temporaryVoiceLabel, stage, heard, approveVoice, responseArea, searchSuggestions])
+        let responseHeader = NSTextField(labelWithString: "Conversation")
+        responseHeader.font = .systemFont(ofSize: 15, weight: .semibold)
+        quietToggle.state = quietMode ? .on : .off
+        chatButton.toolTip = "Start a Gemini conversation. Your saved plans and notes stay in Jeevan."
+        let conversationBar = NSStackView(views: [responseHeader, NSView(), chatButton, quietToggle])
+        conversationBar.alignment = .centerY
+        desktopCommandField.placeholderString = "Type a task, reminder or question…"
+        desktopCommandField.setAccessibilityLabel("Message to Jeevan")
+        desktopCommandField.target = self
+        desktopCommandField.action = #selector(runTypedDesktopCommand)
+        desktopCommandField.font = .systemFont(ofSize: 14)
+        let send = NSButton(title: "Send", target: self, action: #selector(runTypedDesktopCommand))
+        send.bezelStyle = .rounded
+        send.contentTintColor = railTint
+        send.widthAnchor.constraint(equalToConstant: 58).isActive = true
+        let composer = NSStackView(views: [desktopCommandField, send])
+        composer.alignment = .centerY
+        composer.spacing = 8
+        let workspace = NSStackView(views: [top, updateBanner, temporaryVoiceLabel, stage, conversationBar,
+                                          heard, approveVoice, responseArea, searchSuggestions, composer])
         workspace.orientation = .vertical
         workspace.alignment = .leading
-        workspace.spacing = 15
+        workspace.spacing = 12
         workspace.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(workspace)
-        let preferredStageHeight = stage.heightAnchor.constraint(equalToConstant: 298)
+        let dashboard = makeDashboard(beforeEvent: beforeEvent, morning: plan)
+        root.addSubview(dashboard)
+        let preferredStageHeight = stage.heightAnchor.constraint(equalToConstant: 235)
         preferredStageHeight.priority = .defaultHigh
         NSLayoutConstraint.activate([
             sidebar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             sidebar.topAnchor.constraint(equalTo: root.topAnchor),
             sidebar.bottomAnchor.constraint(equalTo: root.bottomAnchor),
-            sidebar.widthAnchor.constraint(equalToConstant: 222),
-            rail.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor, constant: 25),
-            rail.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: -22),
+            sidebar.widthAnchor.constraint(equalToConstant: 206),
+            rail.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor, constant: 16),
+            rail.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: -16),
             rail.topAnchor.constraint(equalTo: sidebar.topAnchor, constant: 30),
             listen.widthAnchor.constraint(equalTo: rail.widthAnchor),
-            workspace.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: 24),
-            workspace.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -24),
+            workspace.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: 20),
+            workspace.trailingAnchor.constraint(equalTo: dashboard.leadingAnchor, constant: -18),
             workspace.topAnchor.constraint(equalTo: root.topAnchor, constant: 24),
             workspace.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -24),
+            dashboard.widthAnchor.constraint(equalToConstant: 288),
+            dashboard.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -20),
+            dashboard.topAnchor.constraint(equalTo: workspace.topAnchor),
+            dashboard.bottomAnchor.constraint(equalTo: workspace.bottomAnchor),
             top.widthAnchor.constraint(equalTo: workspace.widthAnchor),
+            conversationBar.widthAnchor.constraint(equalTo: workspace.widthAnchor),
+            composer.widthAnchor.constraint(equalTo: workspace.widthAnchor),
+            jobStatus.widthAnchor.constraint(equalTo: rail.widthAnchor),
             stage.widthAnchor.constraint(equalTo: workspace.widthAnchor),
-            stage.heightAnchor.constraint(greaterThanOrEqualToConstant: 273),
+            stage.heightAnchor.constraint(greaterThanOrEqualToConstant: 205),
             preferredStageHeight,
             phase.centerXAnchor.constraint(equalTo: stage.centerXAnchor),
             phase.centerYAnchor.constraint(equalTo: stage.centerYAnchor),
             phase.widthAnchor.constraint(equalTo: stage.widthAnchor, constant: -40),
             status.widthAnchor.constraint(lessThanOrEqualTo: phase.widthAnchor),
             orb.widthAnchor.constraint(equalTo: phase.widthAnchor),
-            orb.heightAnchor.constraint(equalToConstant: 212),
+            orb.heightAnchor.constraint(equalToConstant: 150),
             updateBanner.widthAnchor.constraint(equalTo: workspace.widthAnchor),
             updateRow.topAnchor.constraint(equalTo: updateBanner.topAnchor, constant: 8),
             updateRow.bottomAnchor.constraint(equalTo: updateBanner.bottomAnchor, constant: -8),
@@ -504,14 +651,301 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         window.initialFirstResponder = listen
         window.center()
         self.window = window
-        setReply("Start listening and say “Plan my week” or “Read my notes about DevFest.”")
+        setReply("Try “What’s my plan?”, “Open Calculator”, or “Schedule a job”.")
+        refreshDashboard()
+        refreshJobStatus()
+    }
+
+    private func makeDashboard(beforeEvent: NSButton, morning: NSButton) -> NSView {
+        let panel = NSView()
+        panel.translatesAutoresizingMaskIntoConstraints = false
+        panel.wantsLayer = true
+        panel.layer?.cornerRadius = 18
+        panel.layer?.borderWidth = 1
+        panel.layer?.borderColor = railTint.withAlphaComponent(0.18).cgColor
+        panel.layer?.backgroundColor = NSColor(srgbRed: 0.078, green: 0.069, blue: 0.115, alpha: 1).cgColor
+
+        func heading(_ title: String, size: CGFloat) -> NSTextField {
+            let field = NSTextField(labelWithString: title)
+            field.font = .systemFont(ofSize: size, weight: .semibold)
+            return field
+        }
+        let title = heading("Schedule", size: 21)
+        let priorityHeading = heading("Next priority", size: 15)
+        priorityTitle.font = .systemFont(ofSize: 15, weight: .semibold)
+        priorityTitle.textColor = railTint
+        priorityTitle.maximumNumberOfLines = 3
+        priorityDetail.font = .systemFont(ofSize: 12)
+        priorityDetail.textColor = .secondaryLabelColor
+        priorityDetail.maximumNumberOfLines = 3
+        agendaPermission.font = .systemFont(ofSize: 12)
+        agendaPermission.textColor = .secondaryLabelColor
+        agendaRange.selectedSegment = 0
+        agendaRange.setAccessibilityLabel("Schedule range")
+        agendaRange.segmentDistribution = .fillEqually
+
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.drawsBackground = false
+        let document = AgendaDocument()
+        document.translatesAutoresizingMaskIntoConstraints = false
+        scroll.documentView = document
+        agendaRows.orientation = .vertical
+        agendaRows.alignment = .leading
+        agendaRows.spacing = 8
+        agendaRows.translatesAutoresizingMaskIntoConstraints = false
+        document.addSubview(agendaRows)
+        agendaRows.setContentHuggingPriority(.required, for: .vertical)
+
+        let divider = NSBox()
+        divider.boxType = .separator
+        morning.title = "Today’s briefing"
+        for button in [morning, beforeEvent, agendaCalendar, focusNext, markDone, undoDone] {
+            button.bezelStyle = .rounded
+            button.controlSize = .regular
+        }
+        let taskButtons = NSStackView(views: [focusNext, markDone])
+        taskButtons.distribution = .fillEqually
+        taskButtons.spacing = 6
+        lastCompleted.font = .systemFont(ofSize: 11, weight: .medium)
+        lastCompleted.textColor = .secondaryLabelColor
+        lastCompleted.maximumNumberOfLines = 2
+        completionRow.alignment = .centerY
+        undoDone.setContentCompressionResistancePriority(.required, for: .horizontal)
+        undoDone.setAccessibilityLabel("Undo last task completion")
+        let column = NSStackView(views: [title, agendaRange, agendaPermission, agendaCalendar, scroll, divider,
+                                         priorityHeading, priorityTitle, priorityDetail, taskButtons,
+                                         completionRow, beforeEvent, morning])
+        column.orientation = .vertical
+        column.alignment = .leading
+        column.spacing = 8
+        column.setCustomSpacing(13, after: title)
+        column.setCustomSpacing(14, after: divider)
+        column.translatesAutoresizingMaskIntoConstraints = false
+        panel.addSubview(column)
+        NSLayoutConstraint.activate([
+            column.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 15),
+            column.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -15),
+            column.topAnchor.constraint(equalTo: panel.topAnchor, constant: 15),
+            column.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -15),
+            scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 75),
+            document.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
+            document.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
+            document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
+            agendaRows.topAnchor.constraint(equalTo: document.topAnchor, constant: 4),
+            agendaRows.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -4),
+            agendaRows.leadingAnchor.constraint(equalTo: document.leadingAnchor),
+            agendaRows.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -12)
+        ])
+        for view in [agendaRange, agendaPermission, agendaCalendar, scroll, divider, priorityTitle,
+                     priorityDetail, taskButtons, completionRow, beforeEvent, morning] {
+            view.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
+        }
+        return panel
+    }
+
+    @objc private func selectAgendaRange() { refreshDashboard() }
+    @objc nonisolated private func calendarChanged(_ notification: Notification) {
+        DispatchQueue.main.async { [weak self] in self?.refreshDashboard() }
+    }
+    @objc private func openAgendaCalendar() { showSchedule(week: agendaRange.selectedSegment == 1, listEvents: true) }
+    @objc private func toggleWorkspaceQuiet() { setQuietMode(quietToggle.state == .on) }
+    @objc private func markPriorityDone() {
+        guard let task = completionTarget() else { return }
+        completeTask(task, aloud: false)
+    }
+    @objc private func undoDoneClicked() { undoTaskCompletion(aloud: false) }
+
+    private var taskCompletions: [TaskCompletion] {
+        get {
+            guard let data = settings.data(forKey: "taskCompletions") else { return [] }
+            return (try? JSONDecoder().decode([TaskCompletion].self, from: data)) ?? []
+        }
+        set {
+            if let data = try? JSONEncoder().encode(newValue) { settings.set(data, forKey: "taskCompletions") }
+        }
+    }
+
+    private func completionTarget(_ name: String = "") -> DeskPlan.Project? {
+        let ready = workload().ready
+        if name.isEmpty {
+            if let session = focusSession { return session.task }
+            return ready.first
+        }
+        let exact = ready.filter { $0.title.caseInsensitiveCompare(name) == .orderedSame }
+        if !exact.isEmpty { return exact.count == 1 ? exact.first : nil }
+        let partial = ready.filter { $0.title.localizedCaseInsensitiveContains(name) }
+        return partial.count == 1 ? partial.first : nil
+    }
+
+    private func completeTask(_ task: DeskPlan.Project, aloud: Bool) {
+        pendingTaskCompletion = nil
+        let id = task.completionID
+        var history = taskCompletions
+        let respond = aloud ? say : setReply
+        guard !history.contains(where: { $0.id == id }) else {
+            respond("“\(task.title)” is already marked done.")
+            return
+        }
+        history.append(.init(id: id, title: task.title))
+        taskCompletions = history
+        refreshDashboard()
+        let next = workload().ready.first.map { " Next up is \($0.title)." } ?? ""
+        respond("Marked “\(task.title)” done." + next)
+    }
+
+    private func undoTaskCompletion(aloud: Bool) {
+        pendingTaskCompletion = nil
+        var history = taskCompletions
+        let respond = aloud ? say : setReply
+        guard let task = history.popLast() else { respond("There’s no task completion to undo."); return }
+        taskCompletions = history
+        refreshDashboard()
+        respond("Undid completion for “\(task.title)”.")
+    }
+
+    @objc private func reviewNextFocus() {
+        if focusSession != nil { finishFocus(); return }
+        guard let next = workload().ready.first else { refreshDashboard(); return }
+        stop("Microphone off")
+        let review = NSAlert()
+        review.messageText = "Start a 25-minute focus session?"
+        review.informativeText = next.instruction
+        review.addButton(withTitle: "Start focus")
+        review.addButton(withTitle: "Cancel")
+        guard review.runModal() == .alertFirstButtonReturn, focusSession == nil else { return }
+        pendingFocus = (next, Date().addingTimeInterval(75))
+        confirmFocus()
+    }
+
+    private func refreshDashboard() {
+        guard window != nil else { return }
+        let now = Date()
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: now)
+        let week = agendaRange.selectedSegment == 1
+        guard let end = calendar.date(byAdding: .day, value: week ? 7 : 1, to: today) else { return }
+        let plan = sharedPlan()
+        let queue = workload(shared: plan, now: now)
+        let priority = queue.ready.first
+        priorityTitle.stringValue = focusSession?.title ?? priority?.title ?? "No tasks ready"
+        if let session = focusSession {
+            let finish = session.start.addingTimeInterval(25 * 60)
+            priorityDetail.stringValue = "Focusing until " + DateFormatter.localizedString(from: finish, dateStyle: .none, timeStyle: .short)
+        } else if let priority {
+            priorityDetail.stringValue = priority.cutoff.map {
+                "Due " + DateFormatter.localizedString(from: $0, dateStyle: .medium, timeStyle: .short)
+            } ?? priority.step
+        } else {
+            priorityDetail.stringValue = "Add a task in Work list."
+        }
+        priorityDetail.isHidden = priorityDetail.stringValue.isEmpty
+        focusNext.title = focusSession == nil ? "Start focus…" : "Finish focus"
+        focusNext.isEnabled = priority != nil || focusSession != nil
+        let history = taskCompletions
+        let displayedTask = focusSession == nil ? priority : focusSession?.task
+        markDone.isEnabled = displayedTask.map { task in !history.contains { $0.id == task.completionID } } ?? false
+        if let last = history.last { lastCompleted.stringValue = "Done · " + last.title }
+        completionRow.isHidden = history.isEmpty
+
+        let readable = hasReadableCalendar
+        agendaPermission.stringValue = "Connect Apple Calendar to include meetings and other events."
+        agendaPermission.isHidden = readable
+        agendaCalendar.isHidden = readable
+        let meetings = readable ? calendarEvents(from: today, to: end).filter { $0.endDate > now } : []
+        var items = meetings.map { event in
+            (date: max(event.startDate, today), title: event.title.flatMap { $0.isEmpty ? nil : $0 } ?? "Calendar event",
+             label: event.isAllDay ? "All day" : DateFormatter.localizedString(from: event.startDate, dateStyle: .none, timeStyle: .short),
+             icon: "calendar")
+        }
+        for block in plan?.openFocus ?? [] {
+            guard let interval = block.interval, interval.end > now, interval.start < end else { continue }
+            // Calendar can already contain the matching tracked focus block.
+            if meetings.contains(where: { $0.startDate == interval.start && $0.endDate == interval.end
+                && $0.title == block.title + " · " + block.step }) { continue }
+            items.append((max(interval.start, today), block.title,
+                          DateFormatter.localizedString(from: interval.start, dateStyle: .none, timeStyle: .short) + " · Focus",
+                          "timer"))
+        }
+        for task in queue.ready {
+            guard let due = task.cutoff, due >= now, due < end else { continue }
+            items.append((due, task.title, DateFormatter.localizedString(from: due, dateStyle: .none, timeStyle: .short) + " · Due", "flag"))
+        }
+        items.sort { ($0.date, $0.title) < ($1.date, $1.title) }
+        for view in agendaRows.arrangedSubviews { view.removeFromSuperview() }
+
+        func add(_ view: NSView) {
+            agendaRows.addArrangedSubview(view)
+            view.widthAnchor.constraint(equalTo: agendaRows.widthAnchor).isActive = true
+        }
+        if items.isEmpty {
+            let label = NSTextField(wrappingLabelWithString: readable
+                ? (week ? "Nothing scheduled in the next seven days." : "Nothing else scheduled today.")
+                : "No upcoming tasks or focus blocks in this range.")
+            label.font = .systemFont(ofSize: 13)
+            label.textColor = .secondaryLabelColor
+            add(label)
+        }
+        var lastDay: Date?
+        for item in items.prefix(100) {
+            let day = calendar.startOfDay(for: item.date)
+            if day != lastDay {
+                let date = NSTextField(labelWithString: DateFormatter.localizedString(from: day, dateStyle: .full, timeStyle: .none))
+                date.font = .systemFont(ofSize: 11, weight: .semibold)
+                date.textColor = .secondaryLabelColor
+                add(date)
+                lastDay = day
+            }
+            let title = NSTextField(wrappingLabelWithString: item.title)
+            title.font = .systemFont(ofSize: 13, weight: .medium)
+            title.maximumNumberOfLines = 3
+            let time = NSTextField(labelWithString: item.label)
+            time.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+            time.textColor = railTint
+            let labels = NSStackView(views: [time, title])
+            labels.orientation = .vertical
+            labels.alignment = .leading
+            labels.spacing = 2
+            let icon = NSImageView(image: NSImage(systemSymbolName: item.icon, accessibilityDescription: nil) ?? NSImage())
+            icon.contentTintColor = railTint
+            icon.widthAnchor.constraint(equalToConstant: 16).isActive = true
+            let row = NSStackView(views: [icon, labels])
+            row.alignment = .top
+            row.spacing = 8
+            add(row)
+            title.widthAnchor.constraint(equalTo: labels.widthAnchor).isActive = true
+        }
+        if items.count > 100 {
+            add(NSTextField(wrappingLabelWithString: "Showing the first 100 items."))
+        }
     }
 
     private func setPhase(_ phase: AssistantPhase, _ detail: String) {
         orb.setPhase(phase)
-        phaseLabel.stringValue = phase.rawValue
+        if backgroundVoice && active && phase != .standby && window?.isVisible != true {
+            voiceIndicator.show(phase)
+        } else {
+            voiceIndicator.hide()
+        }
+        let symbol: String
+        switch phase {
+        case .listening: symbol = "mic.fill"
+        case .thinking: symbol = "brain"
+        case .speaking: symbol = "speaker.wave.2.fill"
+        default: symbol = "waveform.circle"
+        }
+        statusItem?.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Jeevan · \(phase.rawValue)")
+        statusItem?.button?.toolTip = "Jeevan · \(phase.rawValue) · \(detail)"
+        phaseLabel.stringValue = assistantSleeping && phase == .standby ? "Sleeping" : phase.rawValue
         phaseLabel.textColor = phase.color
-        status.stringValue = detail
+        phaseDot.contentTintColor = phase.color
+        if phase == .standby, detail == "Microphone off",
+           !settings.bool(forKey: "localWakeEnabled"), !settings.bool(forKey: "vocalShortcutAllowed") {
+            status.stringValue = "Wake by name is off · Voice setup"
+        } else {
+            status.stringValue = detail
+        }
     }
 
     private func setListenButton(active: Bool) {
@@ -526,6 +960,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
 
     private func showWindow() {
         buildWindow()
+        voiceIndicator.hide()
         if window?.isMiniaturized == true { window?.deminiaturize(nil) }
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -535,12 +970,50 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         if active { stop("Microphone off") } else { startListening() }
     }
 
+    @objc private func openFreefall() {
+        guard AppNavigation.application(named: "freefall") != nil else {
+            setReply("Install Jeevan Desktop Control.app to use desktop voice control.")
+            return
+        }
+        handle(.openApp("freefall"))
+    }
+
+    @objc private func toggleAssistantSleep() {
+        if assistantSleeping { startListening() } else { sleepAssistant() }
+    }
+
+    private func sleepAssistant() {
+        assistantSleeping = true
+        sleepButton.title = "Wake Jeevan"
+        sleepButton.image = NSImage(systemSymbolName: "sun.max", accessibilityDescription: nil)
+        stop("Conversation paused")
+        setReply("Jeevan is sleeping. Use Wake Jeevan or say “Jeevan” if wake by name is enabled.")
+    }
+
+    @objc private func changeAvailability(_ sender: NSButton) {
+        settings.set(sender.state == .on, forKey: "keepMacAvailable")
+        updateAvailability()
+    }
+
+    private func updateAvailability() {
+        if settings.bool(forKey: "keepMacAvailable") {
+            if availabilityActivity == nil {
+                availabilityActivity = ProcessInfo.processInfo.beginActivity(options: [.idleSystemSleepDisabled],
+                                                                             reason: "Keep Jeevan Desk available")
+            }
+        } else if let availabilityActivity {
+            ProcessInfo.processInfo.endActivity(availabilityActivity)
+            self.availabilityActivity = nil
+        }
+    }
+
     private enum QuickAction: Int, CaseIterable {
-        case listen, readScreen, planBeforeEvent, week, workList, commands, quietMode
+        case listen, desktopVoiceControl, readScreen, planBeforeEvent, week, workList, commands, quietMode
 
         var title: String {
             switch self {
             case .listen: return "Start listening"
+            case .desktopVoiceControl: return "Desktop voice control"
             case .readScreen: return "Read part of the screen"
             case .planBeforeEvent: return "Plan before an event"
             case .week: return "Show week schedule"
@@ -571,7 +1044,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         choices.orientation = .vertical
         choices.alignment = .centerX
         choices.spacing = 6
-        choices.frame = NSRect(x: 0, y: 0, width: 250, height: 199)
+        choices.frame = NSRect(x: 0, y: 0, width: 250, height: choices.fittingSize.height)
         menu.accessoryView = choices
         menu.addButton(withTitle: "Close").keyEquivalent = "\u{1b}"
         selectedQuickAction = nil
@@ -580,14 +1053,14 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         selectedQuickAction = nil
         defer { scheduleWake() }
         guard let action else { return }
-        showWindow()
         switch action {
-        case .listen: startListening()
+        case .listen: wakeFromIdle()
+        case .desktopVoiceControl: openFreefall()
         case .readScreen: captureScreenPlan()
         case .planBeforeEvent: planBeforeEvent()
-        case .week: showWeekSchedule()
-        case .workList: openWorkList()
-        case .commands: showHelp()
+        case .week: showWindow(); showWeekSchedule()
+        case .workList: showWindow(); openWorkList()
+        case .commands: showWindow(); showHelp()
         case .quietMode: setQuietMode(!quietMode)
         }
     }
@@ -601,6 +1074,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
 
     private func setQuietMode(_ enabled: Bool) {
         settings.set(enabled, forKey: "quietReplies")
+        quietToggle.state = enabled ? .on : .off
         say(enabled ? "Quiet mode is on. Replies will appear here." : "Quiet mode is off. I’ll speak replies again.")
     }
 
@@ -630,6 +1104,264 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
             }
             press.postToPid(pid)
             release.postToPid(pid)
+        }
+    }
+
+    @objc private func runTypedDesktopCommand() {
+        let words = desktopCommandField.stringValue
+        guard !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let command = DeskCommand.parse(words)
+        desktopCommandField.stringValue = ""
+        if command != .confirmButtonPress { pendingButtonPress = nil }
+        if showRequestedView(words) { return }
+        if handleMemory(words, aloud: false) { return }
+        if let enable = GeminiAdvice.chatToggle(words) {
+            setGeminiChat(enable, aloud: false)
+            return
+        }
+        if let question = GeminiAdvice.question(in: words) {
+            askGemini(question, aloud: false)
+            return
+        }
+        switch command {
+        case .pressButton(let label): previewButtonPress(label)
+        case .confirmButtonPress: confirmButtonPress()
+        case .openApp, .scroll: handle(command)
+        case .remember, .findNotes, .readNotes, .notes, .today, .week, .sharedPlan: handle(command)
+        case .workload: setReply(workload().brief)
+        case .scheduledJobs: showScheduledJobs()
+        case .web(let query): askGemini(query, web: true, aloud: false)
+        case .cancel: setReply("Button press cancelled.")
+        case .unknown where geminiChat: askGemini(words, aloud: false, chat: true)
+        default: setReply("Try “What’s my plan?” or “Remember this: I study best after lunch.” Select Start chat to talk through an idea.")
+        }
+    }
+
+    @objc private func toggleGeminiChat() {
+        setGeminiChat(!geminiChat, aloud: active)
+        if geminiChat, !active { window?.makeFirstResponder(desktopCommandField) }
+    }
+
+    private func setGeminiChat(_ enable: Bool, aloud: Bool) {
+        let respond: (String) -> Void = aloud ? say : setReply
+        guard !enable || GeminiAdvice.key() != nil else {
+            respond("Open Gemini setup to connect your API key.")
+            return
+        }
+        interpretation?.cancel()
+        interpretation = nil
+        geminiChat = enable
+        geminiConversation.removeAll()
+        refreshGeminiChatButton()
+        respond(enable ? "I’m listening. Chat messages go to Gemini. Your saved plans and notes stay here."
+                       : "Chat ended. I’m still here for your plans and tasks.")
+    }
+
+    private func refreshGeminiChatButton() {
+        chatButton.title = geminiChat ? "End chat" : "Start chat"
+        desktopCommandField.placeholderString = geminiChat ? "Talk with Jeevan…" : "Type a task, reminder or question…"
+    }
+
+    private var scheduledJobs: [ScheduledJob] {
+        get {
+            guard let data = settings.data(forKey: "scheduledJobs") else { return [] }
+            return (try? JSONDecoder().decode([ScheduledJob].self, from: data)) ?? []
+        }
+        set {
+            if let data = try? JSONEncoder().encode(newValue) { settings.set(data, forKey: "scheduledJobs") }
+        }
+    }
+
+    private func refreshJobStatus() {
+        let jobs = scheduledJobs
+        jobStatus.stringValue = runningJob != nil ? "Job running" :
+            jobs.filter { $0.result == nil }.isEmpty ? "No jobs queued" : "\(jobs.filter { $0.result == nil }.count) queued"
+    }
+
+    @objc private func showScheduledJobs() {
+        if active { stop("Microphone off") }
+        let jobs = scheduledJobs
+        let summary = jobs.suffix(5).reversed().map { job in
+            let when = DateFormatter.localizedString(from: job.due, dateStyle: .medium, timeStyle: .short)
+            return job.title + " · " + when + "\n" + (job.result ?? (job.started ? "Running" : "Queued"))
+        }.joined(separator: "\n\n")
+        let alert = NSAlert()
+        alert.messageText = "Scheduled jobs"
+        alert.informativeText = summary.isEmpty ? "Queue a plan brief or Gemini research for later." : String(summary.prefix(1_800))
+        let keepAwake = NSButton(checkboxWithTitle: "Keep this Mac available while Jeevan is open", target: self,
+                                action: #selector(changeAvailability(_:)))
+        keepAwake.state = settings.bool(forKey: "keepMacAvailable") ? .on : .off
+        keepAwake.toolTip = "Prevents idle system sleep. The display can still turn off."
+        keepAwake.sizeToFit()
+        alert.accessoryView = keepAwake
+        alert.addButton(withTitle: "Schedule a job")
+        alert.addButton(withTitle: "Close")
+        if let latest = jobs.last(where: { !$0.started && $0.result == nil }) {
+            alert.addButton(withTitle: "Cancel latest queued job")
+            let choice = alert.runModal()
+            if choice == .alertThirdButtonReturn {
+                scheduledJobs = scheduledJobs.filter { $0.id != latest.id || $0.started }
+                updateJobs()
+                return
+            }
+            guard choice == .alertFirstButtonReturn else { return }
+        } else {
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+        }
+
+        let form = NSAlert()
+        form.messageText = "Schedule a job"
+        form.informativeText = "Jeevan runs the job while it is open and the Mac is awake. Jobs due during sleep run after wake. Research sends your question to Gemini at the scheduled time."
+        let time = NSDatePicker()
+        time.datePickerElements = [.yearMonthDay, .hourMinute]
+        time.dateValue = Date().addingTimeInterval(3600)
+        time.setAccessibilityLabel("Job start time")
+        let query = NSTextField(string: "")
+        query.placeholderString = "Gemini research question (optional)"
+        query.setAccessibilityLabel("Gemini research question")
+        let jobLabel = NSTextField(labelWithString: "Leave the question blank to prepare a plan brief.")
+        jobLabel.font = .systemFont(ofSize: 12)
+        let fields = NSStackView(views: [time, query, jobLabel])
+        fields.orientation = .vertical
+        fields.alignment = .leading
+        fields.spacing = 9
+        fields.translatesAutoresizingMaskIntoConstraints = false
+        let box = NSView(frame: NSRect(x: 0, y: 0, width: 355, height: 88))
+        box.addSubview(fields)
+        NSLayoutConstraint.activate([
+            fields.leadingAnchor.constraint(equalTo: box.leadingAnchor),
+            fields.trailingAnchor.constraint(equalTo: box.trailingAnchor),
+            fields.topAnchor.constraint(equalTo: box.topAnchor),
+            query.widthAnchor.constraint(equalTo: fields.widthAnchor)
+        ])
+        form.accessoryView = box
+        form.addButton(withTitle: "Schedule")
+        form.addButton(withTitle: "Cancel")
+        guard form.runModal() == .alertFirstButtonReturn else { return }
+        let search = query.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard time.dateValue > Date() else { setReply("Choose a future time for this job."); return }
+        guard search.utf16.count <= 2_000 else { setReply("Keep the research question under 2,000 characters."); return }
+        guard search.isEmpty || GeminiAdvice.key() != nil else {
+            setReply("Connect Gemini before scheduling research.")
+            return
+        }
+        var queue = scheduledJobs
+        guard queue.filter({ $0.result == nil }).count < 20 else { setReply("There are already 20 jobs queued."); return }
+        let savedResultIDs = Set(queue.filter { $0.result != nil }.suffix(20).map(\.id))
+        queue.removeAll { $0.result != nil && !savedResultIDs.contains($0.id) }
+        let newJob = ScheduledJob(id: UUID(), due: time.dateValue, query: search)
+        queue.append(newJob)
+        scheduledJobs = queue
+        setReply(newJob.title + " is queued for " +
+            DateFormatter.localizedString(from: newJob.due, dateStyle: .medium, timeStyle: .short) + ".")
+        updateJobs()
+    }
+
+    private func updateJobs() {
+        jobsTimer?.invalidate()
+        jobsTimer = nil
+        refreshJobStatus()
+        guard runningJob == nil else { return }
+        var queue = scheduledJobs
+        for index in queue.indices where queue[index].started && queue[index].result == nil {
+            queue[index].result = "Interrupted before a result was saved. Schedule it again to retry."
+        }
+        scheduledJobs = queue
+        guard let next = queue.indices.filter({ queue[$0].result == nil }).min(by: { queue[$0].due < queue[$1].due }) else {
+            refreshJobStatus()
+            return
+        }
+        let job = queue[next]
+        if job.due > Date() {
+            let timer = Timer(fire: job.due, interval: 0, repeats: false) { [weak self] _ in
+                Task { @MainActor in self?.updateJobs() }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            jobsTimer = timer
+            return
+        }
+        queue[next].started = true
+        scheduledJobs = queue
+        if job.query.isEmpty {
+            queue[next].result = workload().brief
+            scheduledJobs = queue
+            updateJobs()
+            return
+        }
+        runningJob = job.id
+        refreshJobStatus()
+        Task {
+            let result: String
+            if let key = GeminiAdvice.key(),
+               let research = try? await GeminiAdvice.search(job.query, key: key) {
+                let links = research.sources.prefix(4).map(\.uri).joined(separator: "\n")
+                result = research.answer + (links.isEmpty ? "" : "\n\n" + links)
+            } else {
+                result = "Gemini could not complete this research. Check the connection and schedule it again."
+            }
+            var latest = scheduledJobs
+            if let index = latest.firstIndex(where: { $0.id == job.id }) {
+                latest[index].result = String(result.prefix(6_000))
+                scheduledJobs = latest
+            }
+            runningJob = nil
+            updateJobs()
+        }
+    }
+
+    private func previewButtonPress(_ instruction: String) {
+        var label = instruction
+        var app = screenSourceApp
+        if let separator = instruction.range(of: " in ", options: [.caseInsensitive, .backwards]) {
+            let requestedApp = instruction[separator.upperBound...].trimmingCharacters(in: .whitespaces)
+            let matches = NSWorkspace.shared.runningApplications.filter {
+                $0.localizedName?.caseInsensitiveCompare(requestedApp) == .orderedSame
+            }
+            if let match = matches.first, matches.count == 1 {
+                app = match
+                label = instruction[..<separator.lowerBound].trimmingCharacters(in: .whitespaces)
+                    .replacingOccurrences(of: #"(?i)\s+button$"#, with: "", options: .regularExpression)
+            }
+        }
+        guard let app, !app.isTerminated, let name = app.localizedName,
+              app.processIdentifier != ProcessInfo.processInfo.processIdentifier else {
+            say("Open the app with that button, then wake Jeevan.")
+            return
+        }
+        guard AXIsProcessTrusted() else {
+            say("Allow Jeevan Desk in Privacy & Security, under Accessibility, to press buttons in other apps.")
+            return
+        }
+        guard let button = AppNavigation.button(named: label, in: app.processIdentifier) else {
+            say("I couldn’t find a unique enabled button named “\(label)” in \(name). Check that its window is open and try the full label.")
+            return
+        }
+        pendingButtonPress = (app, button, label, Date().addingTimeInterval(45))
+        say("Press “\(label)” in \(name)? Say “Confirm button press” or “Cancel.”")
+    }
+
+    private func confirmButtonPress() {
+        guard let request = pendingButtonPress, Date() < request.expires else {
+            pendingButtonPress = nil
+            say("Ask me to press a button first.")
+            return
+        }
+        pendingButtonPress = nil
+        let perform = {
+            guard Date() < request.expires, !request.app.isTerminated, AXIsProcessTrusted(),
+                  let button = AppNavigation.button(named: request.label, in: request.app.processIdentifier),
+                  CFEqual(button, request.element) else {
+                self.say("The button is no longer available. Ask me to find it again.")
+                return
+            }
+            let pressed = AXUIElementPerformAction(button, kAXPressAction as CFString) == .success
+            let reply = pressed ? "Pressed “\(request.label)”." : "I couldn’t press “\(request.label)”."
+            if NSApp.isActive { self.say(reply) } else { self.setReply(reply) }
+        }
+        if settings.bool(forKey: "anyVoiceEnabled") || temporaryVoiceTimer != nil || !OwnerVoice.enabled {
+            requireOwner("confirm the button press in \(request.app.localizedName ?? "the target app")", perform)
+        } else {
+            perform()
         }
     }
 
@@ -884,18 +1616,16 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
     }
 
     private func workload() -> DeskPlan.Workload {
-        let shared = sharedPlan()
-        var plan = shared?.workload(now: Date(), calendar: .current) ?? DeskPlan.Workload()
+        workload(shared: sharedPlan(), now: Date())
+    }
+
+    private func workload(shared: DeskPlan?, now: Date) -> DeskPlan.Workload {
+        var plan = shared?.workload(now: now, calendar: .current) ?? DeskPlan.Workload()
+        let completed = Set(taskCompletions.map(\.id))
+        if !completed.isEmpty { plan.ready.removeAll { completed.contains($0.completionID) } }
         let local = settings.string(forKey: "workList") ?? ""
         let phone = shared?.workLists?["android"] ?? ""
-        let tasks = (local + "\n" + phone).split(whereSeparator: \.isNewline)
-        var seen = Set<String>()
-        for task in tasks {
-            let title = task.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !title.isEmpty && seen.insert(title).inserted {
-                plan.ready.append(.init(title: title, step: "Work on this task", link: nil))
-            }
-        }
+        plan.includeWorkLists([local, phone], now: now, calendar: .current, completed: completed)
         return plan
     }
 
@@ -903,26 +1633,48 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         stop("Microphone off")
         let plan = workload()
         var sections: [String] = []
-        if let item = plan.ready.first { sections.append("Start here\n\(item.title) · \(item.step)") }
-        if plan.ready.count > 1 {
-            let remaining = plan.ready.dropFirst().map { "\($0.title) · \($0.step)" }.joined(separator: "\n")
-            sections.append("Up next\n" + remaining)
+        func row(_ item: DeskPlan.Project) -> String {
+            var lines = [item.title]
+            if let cutoff = item.cutoff {
+                lines.append("Due " + DateFormatter.localizedString(from: cutoff, dateStyle: .medium, timeStyle: .short))
+            }
+            if !item.step.isEmpty { lines.append("Next action: " + item.step) }
+            if let detail = item.detail,
+               let instruction = detail.range(of: #"[.!?]\s+(?=(?:Use|Export|Follow)\b)"#, options: .regularExpression) {
+                lines.append(String(detail[instruction.upperBound...]))
+            }
+            return lines.joined(separator: "\n")
         }
+        if let item = plan.ready.first { sections.append("Start here\n" + row(item)) }
+        if plan.ready.count > 1 {
+            sections.append("Up next\n" + plan.ready.dropFirst().map { "• " + row($0) }.joined(separator: "\n\n"))
+        }
+        if !plan.milestones.isEmpty { sections.append("Milestones\n" + plan.milestones.joined(separator: "\n")) }
         if !plan.review.isEmpty { sections.append("Needs a decision\n" + plan.review.joined(separator: "\n")) }
-        if sections.isEmpty { sections.append("Talk through a plan, capture text from your screen, or link your Android plan.") }
+        let completed = taskCompletions.reversed().map(\.title)
+        if !completed.isEmpty { sections.append("Completed\n" + completed.joined(separator: "\n")) }
+        if sections.isEmpty && plan.references.isEmpty { sections.append("Add tasks or opportunities to see what to tackle next.") }
         setReply(sections.joined(separator: "\n\n"))
+        if !plan.references.isEmpty {
+            reply.textStorage?.append(NSAttributedString(string: "\n\nReferences\n"))
+            for reference in plan.references {
+                reply.textStorage?.append(NSAttributedString(string: reference.name + "\n",
+                    attributes: [.link: reference.url, .font: NSFont.systemFont(ofSize: 15)]))
+            }
+        }
     }
 
     private func prepareNextTask() {
         guard focusSession == nil else { say("A focus session is already running."); return }
         guard let next = workload().ready.first else { say("Add some tasks or link your plan first."); return }
         pendingFocus = (next, Date().addingTimeInterval(75))
-        say("\(next.title). \(next.step). Say confirm focus to start a 25-minute timer."
+        say("\(next.instruction). Say confirm focus to start a 25-minute timer."
             + (focusShortcut() == nil ? "" : " Your configured focus shortcut requires Mac authentication."))
     }
 
     @objc private func captureScreenPlan() {
         guard !scanningImage, NSApp.modalWindow == nil else { return }
+        selectedScreenContext = nil
         scanningImage = true
         wakeListener.disarm()
         stop("Microphone paused · selecting screen text")
@@ -949,7 +1701,6 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
                 let result = try await Task.detached(priority: .userInitiated) {
                     try ScreenPlan.selectedText(prefersHindi: hindi)
                 }.value
-                showWindow()
                 switch result {
                 case .cancelled:
                     setPhase(.standby, "Screen selection cancelled")
@@ -958,15 +1709,9 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
                     setPhase(.standby, "No readable text found")
                     setReply("I couldn’t find readable text in the selection. Try selecting the post’s title and details.")
                 case .text(let text):
-                    setPhase(.thinking, "Reading selected text")
-                    if hasHackathonContext || text.localizedCaseInsensitiveContains("hackathon") {
-                        let result = await VoiceIntent.hackathonDetails(from: "Selected screen text:\n\(text)")
-                        reportHackathon(result, fromScreen: true)
-                    } else {
-                        setReply("Screen text read. Review the draft before saving anything.")
-                        showWorkList(draft: text, hindi: hindi, plan: true)
-                        setPhase(.standby, "Screen reading complete")
-                    }
+                    selectedScreenContext = (String(text.prefix(5000)), Date().addingTimeInterval(15 * 60))
+                    backgroundVoice = true
+                    startListening(wakeResponse: true, wakeMessage: "I’ve read the selection. Tell me what you'd like to do with it.")
                 }
             } catch {
                 showWindow()
@@ -1010,7 +1755,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
             let text = await withTaskCancellationHandler(operation: {
                 try? await scan.value
             }, onCancel: { scan.cancel() })
-            guard !Task.isCancelled, active, NSApp.isActive else { return }
+            guard !Task.isCancelled, canContinueVoice else { return }
             guard let text, !text.isEmpty else {
                 interpretation = nil
                 say("I couldn’t read the browser window. Open the post, expand its text, and try again.")
@@ -1018,7 +1763,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
             }
             // The selected browser window is read once. Only the on-device extractor gets its text.
             let result = await VoiceIntent.hackathonDetails(from: "Selected screen text:\n\(text)")
-            guard !Task.isCancelled, active, NSApp.isActive else { return }
+            guard !Task.isCancelled, canContinueVoice else { return }
             interpretation = nil
             switch result {
             case .hackathon(nil):
@@ -1227,6 +1972,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
             catch { setReply("Couldn’t update the private account."); return false }
         }
         settings.set(text, forKey: "workList")
+        refreshDashboard()
         return true
     }
 
@@ -1351,6 +2097,8 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
 
     private func showSchedule(week: Bool, morning: Bool = false, listEvents: Bool = false, hindi: Bool = false) {
         guard !requestingPermission else { return }
+        agendaRange.selectedSegment = week ? 1 : 0
+        refreshDashboard()
         setReply("Checking Calendar…")
         setPhase(.thinking, "Checking Calendar")
         requestingPermission = true
@@ -1359,7 +2107,9 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         let spoken = active
         Task {
             let allowed: Bool
-            if #available(macOS 14, *) {
+            if hasReadableCalendar {
+                allowed = true
+            } else if #available(macOS 14, *) {
                 allowed = (try? await events.requestFullAccessToEvents()) == true
             } else {
                 allowed = (try? await events.requestAccess(to: .event)) == true
@@ -1367,6 +2117,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
             guard calendarRequest == request else { return }
             calendarRequest = nil
             requestingPermission = false
+            refreshDashboard()
             let message: String
             if allowed { message = scheduleSummary(week: week, listEvents: listEvents, hindi: hindi) }
             else {
@@ -1381,10 +2132,18 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
                 if let plan = sharedPlan() { brief += "\n" + plan.progress(now: Date(), calendar: .current, weekly: true) }
                 brief += "\nSay “Start focus” to prepare a session."
             }
-            if spoken && active && NSApp.isActive { say(brief) }
+            if spoken && canContinueVoice { say(brief) }
             else if spoken && active { stop("Microphone off · window inactive"); setReply(brief) }
             else { setPhase(.standby, "Microphone off"); setReply(brief) }
         }
+    }
+
+    private func calendarEvents(from start: Date, to end: Date) -> [EKEvent] {
+        let predicate = events.predicateForEvents(withStart: start, end: end, calendars: nil)
+        return events.events(matching: predicate).filter { event in
+            event.status != .canceled && event.endDate > start && event.startDate < end
+                && !(event.attendees?.contains { $0.isCurrentUser && $0.participantStatus == .declined } ?? false)
+        }.sorted { $0.startDate < $1.startDate }
     }
 
     private func scheduleSummary(week: Bool, listEvents: Bool = false, hindi: Bool = false) -> String {
@@ -1395,11 +2154,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
               let end = calendar.date(byAdding: .day, value: week ? 7 : 1, to: day.start) else {
             return "I couldn’t determine the calendar dates."
         }
-        let predicate = events.predicateForEvents(withStart: now, end: end, calendars: nil)
-        let upcoming = events.events(matching: predicate).filter { event in
-            event.status != .canceled && event.endDate > now && event.startDate < end
-                && !(event.attendees?.contains { $0.isCurrentUser && $0.participantStatus == .declined } ?? false)
-        }.sorted { $0.startDate < $1.startDate }
+        let upcoming = calendarEvents(from: now, to: end)
         let period = week ? "over the next seven calendar days" : "for the rest of today"
         let count = upcoming.count
         let eventCount = count == 1 ? "one event" : "\(count) events"
@@ -1477,8 +2232,12 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         let localWake = NSButton(checkboxWithTitle: "Listen for Jeevan while the app is open", target: nil, action: nil)
         localWake.state = settings.bool(forKey: "localWakeEnabled") ? .on : .off
         localWake.toolTip = "Uses the microphone in Standby to recognize the wake phrase on this Mac."
-        let box = NSView(frame: NSRect(x: 0, y: 0, width: 385, height: 232))
-        let stack = NSStackView(views: [name, NSTextField(labelWithString: "Speech language"), language, terms, shortcuts, apple, vocal, localWake])
+        let anyVoice = NSButton(checkboxWithTitle: "Accept commands from any voice", target: nil, action: nil)
+        anyVoice.state = settings.bool(forKey: "anyVoiceEnabled") ? .on : .off
+        anyVoice.toolTip = "Anyone nearby can give commands while Jeevan is listening. Speech recognition stays on this Mac."
+        let box = NSView(frame: NSRect(x: 0, y: 0, width: 385, height: 255))
+        let stack = NSStackView(views: [name, NSTextField(labelWithString: "Speech language"), language, terms,
+                                       shortcuts, apple, vocal, localWake, anyVoice])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 7
@@ -1511,6 +2270,9 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         settings.set(apple.state == .on, forKey: "appleSpeechAllowed")
         settings.set(vocal.state == .on, forKey: "vocalShortcutAllowed")
         settings.set(localWake.state == .on, forKey: "localWakeEnabled")
+        if choice == .alertSecondButtonReturn {
+            settings.set(anyVoice.state == .on, forKey: "anyVoiceEnabled")
+        }
         if localWake.state == .on, choice == .alertSecondButtonReturn {
             requestWakeAccessIfNeeded()
         }
@@ -1548,64 +2310,89 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         }
     }
 
-    private func showGeminiSetup() {
+    @objc private func showGeminiSetup() {
+        if active { stop("Microphone off") }
+        let existing = GeminiAdvice.key()
         let alert = NSAlert()
         alert.messageText = "Gemini setup"
         alert.informativeText = """
-            Connect Gemini for web research and brainstorming in Jeevan. Those requests send the words you say to Google. Your saved work, notes, calendar and microphone audio stay outside the request.
+            Connect Gemini for conversation, brainstorming and web research. Gemini receives the text of those requests. Your saved work, notes, calendar and microphone audio stay in Jeevan.
             """
         let key = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 340, height: 24))
         key.placeholderString = "Gemini API key"
+        key.setAccessibilityLabel("Gemini API key")
         alert.accessoryView = key
         alert.window.initialFirstResponder = key
-        alert.addButton(withTitle: "Save key")
+        alert.addButton(withTitle: "Save and test")
         alert.addButton(withTitle: "Cancel")
-        if GeminiAdvice.key() != nil { alert.addButton(withTitle: "Remove key") }
-        let choice = alert.runModal()
-        let success: Bool
-        if choice == .alertFirstButtonReturn {
-            let value = key.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard GeminiAdvice.validKey(value) else { setReply("Enter a valid Gemini API key."); return }
-            success = GeminiAdvice.saveKey(value)
-        } else if choice == .alertThirdButtonReturn {
-            success = GeminiAdvice.saveKey(nil)
-        } else {
-            return
+        alert.addButton(withTitle: "Use copied key")
+        if existing != nil {
+            alert.addButton(withTitle: "Test saved key")
+            alert.addButton(withTitle: "Remove saved key")
         }
-        setReply(success ? (choice == .alertFirstButtonReturn ? "Gemini key saved in Keychain." : "Gemini key removed.")
-            : "Could not update the Gemini key in Keychain.")
+        let choice = alert.runModal()
+        if choice == .alertFirstButtonReturn || choice == .alertThirdButtonReturn {
+            let source = choice == .alertFirstButtonReturn ? key.stringValue : NSPasteboard.general.string(forType: .string) ?? ""
+            let value = source.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard GeminiAdvice.validKey(value) else { setReply("Copy or enter a valid Gemini API key."); return }
+            guard GeminiAdvice.saveKey(value) else { setReply("Could not save the Gemini key in Keychain."); return }
+            testGeminiConnection(value)
+        } else if choice.rawValue == NSApplication.ModalResponse.alertThirdButtonReturn.rawValue + 1, let existing {
+            testGeminiConnection(existing)
+        } else if existing != nil, choice.rawValue == NSApplication.ModalResponse.alertThirdButtonReturn.rawValue + 2 {
+            setReply(GeminiAdvice.saveKey(nil) ? "Gemini key removed." : "Could not remove the Gemini key.")
+        }
     }
 
-    private func askGemini(_ question: String, web: Bool = false) {
+    private func testGeminiConnection(_ key: String) {
+        setReply("Testing the Gemini connection…")
+        interpretation?.cancel()
+        interpretation = Task {
+            let reply = try? await GeminiAdvice.answer("Reply with the single word Ready.", key: key)
+            guard !Task.isCancelled else { return }
+            interpretation = nil
+            setReply(reply?.isEmpty == false ? "Gemini is connected and responded to the test."
+                     : "Gemini did not respond. Check the API key, quota and network connection.")
+        }
+    }
+
+    private func askGemini(_ question: String, web: Bool = false, aloud: Bool = true, chat: Bool = false) {
+        let respond: (String) -> Void = aloud ? say : setReply
         guard !question.isEmpty, question.utf16.count <= 2_000 else {
-            say("Give me a question of up to two thousand characters.")
+            respond("Give me a question of up to two thousand characters.")
             return
         }
         guard let key = GeminiAdvice.key() else {
             if web { openWebSearch(question) }
-            else { say("Connect Gemini under Voice setup to use it for brainstorming.") }
+            else { respond("Open Gemini setup to connect your API key.") }
             return
         }
         setPhase(.thinking, web ? "Searching the web" : "Working on your request")
         interpretation?.cancel()
+        let conversation = chat ? geminiConversation : []
         interpretation = Task {
             if web {
                 let result = try? await GeminiAdvice.search(question, key: key)
-                guard !Task.isCancelled, active, NSApp.isActive else { return }
+                guard !Task.isCancelled, !aloud || (canContinueVoice) else { return }
                 interpretation = nil
-                if let result { showWebResult(result) }
-                else { say("I couldn’t get a sourced answer. You can say open browser search followed by your query.") }
+                if !aloud { setPhase(.standby, "Research complete") }
+                if let result { showWebResult(result, aloud: aloud) }
+                else { respond("I couldn’t get a sourced answer. You can say open browser search followed by your query.") }
                 return
             }
-            let reply = try? await GeminiAdvice.answer(question, key: key)
-            guard !Task.isCancelled, active, NSApp.isActive else { return }
+            let reply = try? await GeminiAdvice.answer(question, key: key, conversation: conversation)
+            guard !Task.isCancelled, !aloud || (canContinueVoice) else { return }
             interpretation = nil
-            say(reply ?? "Gemini is unavailable. Check your internet connection and Gemini key, then try again.")
+            if chat, let reply {
+                geminiConversation = Array((conversation + [.init(question: question, reply: reply)]).suffix(4))
+            }
+            if !aloud { setPhase(.standby, "Request complete") }
+            respond(reply ?? "Gemini is unavailable. Check your internet connection and Gemini key, then try again.")
         }
     }
 
-    private func showWebResult(_ result: GeminiAdvice.SearchResult) {
-        say(result.answer)
+    private func showWebResult(_ result: GeminiAdvice.SearchResult, aloud: Bool = true) {
+        if aloud { say(result.answer) } else { setReply(result.answer) }
         reply.textStorage?.append(NSAttributedString(string: "\n\nSources\n"))
         for source in result.sources {
             guard let url = URL(string: source.uri) else { continue }
@@ -1669,7 +2456,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
                 self.ownerContext = nil
                 self.requestingPermission = false
                 if allowed, self.window?.isVisible == true { action() }
-                else if self.active, NSApp.isActive { self.say("Device authentication was cancelled.") }
+                else if self.canContinueVoice { self.say("Device authentication was cancelled.") }
                 else { self.stop("Microphone off"); self.setReply("Device authentication was cancelled.") }
             }
         }
@@ -1677,7 +2464,11 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
 
     private func showOwnerVoice() {
         let alert = NSAlert()
-        alert.messageText = OwnerVoice.enabled ? "Owner voice matching is on" : "Enroll your voice on this Mac"
+        if settings.bool(forKey: "anyVoiceEnabled") {
+            alert.messageText = "Any voice mode is on"
+        } else {
+            alert.messageText = OwnerVoice.enabled ? "Owner voice matching is on" : "Enroll your voice on this Mac"
+        }
         alert.informativeText = OwnerVoice.installed
             ? "Record three sentences and verify the new profile with one more phrase. Only voice embeddings stay on this Mac. Voice matching can make mistakes and can be fooled by recordings."
             : "Run Install Voice Matching from the Mac download first. It installs the local model and runtime."
@@ -1707,6 +2498,15 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         enrollingGuest = guest
         let instruction = "Sample 1 of 3. Say a full sentence in your normal voice, such as “Help me plan my week and make time for my project.”"
         setReply(guest.map { "\($0), \(instruction)" } ?? instruction)
+        // macOS may return the authentication result before it returns focus to Jeevan.
+        enrollmentWaitingForFocus = true
+        showWindow()
+        startEnrollmentIfFocused()
+    }
+
+    private func startEnrollmentIfFocused() {
+        guard enrollmentWaitingForFocus, NSApp.isActive, ownerSamples != nil else { return }
+        enrollmentWaitingForFocus = false
         startListening()
     }
 
@@ -1757,7 +2557,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         Task {
             let result = await Task.detached(priority: .userInitiated) { OwnerVoice.embedding(audio) }.value
             let sample = try? result.get()
-            guard verification == id, active, NSApp.isActive else { return }
+            guard verification == id, canContinueVoice else { return }
             verification = nil
             if var enrolled = ownerSamples {
                 if enrollingGuest == nil, enrolled.count == 3 {
@@ -1803,6 +2603,8 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
             if speaker != .owner {
                 pending = nil
                 pendingFocus = nil
+                pendingTaskCompletion = nil
+                pendingButtonPress = nil
                 projectLink = nil
                 voicePlanDraft = nil
                 pendingCalendarEvent = nil
@@ -1833,7 +2635,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
     }
 
     @objc private func approveRejectedCommand() {
-        guard active, NSApp.isActive, let words = rejectedCommand else { return }
+        guard canContinueVoice, let words = rejectedCommand else { return }
         clearRejectedCommand()
         stopCapture()
         interruptListener.disarm()
@@ -1852,7 +2654,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         }
         setPhase(.thinking, "Waiting for Mac authentication")
         requireOwner("approve this one voice command") {
-            guard self.active, NSApp.isActive else { return }
+            guard self.canContinueVoice else { return }
             self.runTurn(words)
         }
     }
@@ -1893,8 +2695,11 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         setReply("Focus routine saved. Say “Start focus” to preview it.")
     }
 
-    private func startListening(test: Bool = false, wakeResponse: Bool = false) {
+    private func startListening(test: Bool = false, wakeResponse: Bool = false, wakeMessage: String = "Hmm?") {
         guard !active && !requestingPermission else { return }
+        assistantSleeping = false
+        sleepButton.title = "Sleep Jeevan"
+        sleepButton.image = NSImage(systemSymbolName: "moon", accessibilityDescription: nil)
         armWakeWork?.cancel()
         wakeListener.disarm()
         pending = nil
@@ -1917,8 +2722,8 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
                         guard self.active, self.requestingPermission else { return }
                         self.requestingPermission = false
                         guard allowed else { self.stop("Allow Microphone in Privacy & Security settings."); return }
-                        if wakeResponse && NSApp.isActive {
-                            self.say("Hmm?")
+                        if wakeResponse {
+                            self.say(wakeMessage)
                         } else {
                             self.beginTurn()
                         }
@@ -1929,7 +2734,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
     }
 
     private func beginTurn() {
-        guard active, NSApp.isActive else { stop("Microphone off"); return }
+        guard canContinueVoice else { stop("Microphone off"); return }
         wake = nil
         stopCapture()
         let locale = Locale(identifier: settings.string(forKey: "speechLanguage") ?? "en-IN")
@@ -1939,7 +2744,8 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         let offline = recognizer.supportsOnDeviceRecognition
         let localVoice = ownerSamples != nil || OwnerVoice.enabled || OwnerVoice.hasGuestProfiles
         let temporarySession = temporaryVoiceTimer != nil
-        guard offline || (!temporarySession && !localVoice && settings.bool(forKey: "appleSpeechAllowed")) else {
+        let anyVoice = settings.bool(forKey: "anyVoiceEnabled") && ownerSamples == nil
+        guard offline || (!anyVoice && !temporarySession && !localVoice && settings.bool(forKey: "appleSpeechAllowed")) else {
             stop("Offline speech is unavailable for this language. Try another language or check your Mac’s speech settings."); return
         }
         let input = audio.inputNode
@@ -1950,6 +2756,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         request.shouldReportPartialResults = true
         request.contextualStrings = ["Hey G One", "Hey Jeevan", "Hey bro", "confirm shortcut", "confirm focus", "start my day", "stop listening",
                                      "plan this", "manage my work", "start my next task", "plan from screen",
+                                     "I completed this task", "yes mark that task as complete", "undo completion",
                                      "read this LinkedIn post", "fit it into my schedule", "book that prep slot",
                                      "update my plan", "save plan", "save and share plan", "review plan", "cancel plan", "on Dhun",
                                      "go to sleep", "goodbye",
@@ -1962,7 +2769,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         let id = UUID()
         turnID = id
         transcript = ""
-        let capture = !voiceTest && !temporarySession && localVoice ? VoiceCapture(rate: format.sampleRate) : nil
+        let capture = !voiceTest && !temporarySession && !anyVoice && localVoice ? VoiceCapture(rate: format.sampleRate) : nil
         voiceCapture = capture
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
             capture?.append(buffer)
@@ -1971,7 +2778,8 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         installedTap = true
         audio.prepare()
         do { try audio.start() } catch { stop("Could not start the microphone."); return }
-        setPhase(.listening, offline ? "On-device microphone session" : "Using Apple speech recognition")
+        setPhase(.listening, anyVoice ? "Any voice · on device" :
+            offline ? "On-device microphone session" : "Using Apple speech recognition")
         task = recognizer.recognitionTask(with: request) { [weak self] result, error in
             DispatchQueue.main.async {
                 guard let self, self.turnID == id else { return }
@@ -2031,12 +2839,16 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         temporaryVoiceTimer = nil
         temporaryVoiceLabel.isHidden = true
         active = false
+        geminiChat = false
+        geminiConversation.removeAll()
+        refreshGeminiChatButton()
         voiceTest = false
         capturingPlan = false
         voicePlanDraft = nil
         pendingCalendarEvent = nil
         screenCaptureAfterReply = false
-        pendingWake = nil
+        backgroundVoice = false
+        appOpeningRequest = nil
         interpretation?.cancel()
         interpretation = nil
         requestingPermission = false
@@ -2044,9 +2856,13 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         noteRequest = nil
         pending = nil
         pendingFocus = nil
+        pendingTaskCompletion = nil
+        pendingButtonPress = nil
+        awaitingAppName = false
         projectLink = nil
         ownerSamples = nil
         enrollingGuest = nil
+        enrollmentWaitingForFocus = false
         verification = nil
         clearRejectedCommand()
         ownerContext?.invalidate()
@@ -2094,6 +2910,19 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         setHeard(words)
         setPhase(.thinking, "Processing your request")
         if pendingCalendarEvent == nil, voicePlanDraft == nil, !capturingPlan,
+           showRequestedView(words) { return }
+        if pendingCalendarEvent == nil, voicePlanDraft == nil, !capturingPlan,
+           handleSelectedScreen(words) { return }
+        if pendingCalendarEvent == nil, voicePlanDraft == nil, !capturingPlan,
+           let event = VoiceIntent.scheduleEvent(words) {
+            if case .calendarEvent(let draft) = event { presentCalendarDraft(draft); return }
+            // The local language model can resolve less structured calendar requests.
+            interpretSpeech(words, context: .none)
+            return
+        }
+        if pendingCalendarEvent == nil, voicePlanDraft == nil, !capturingPlan,
+           handleMemory(words, aloud: true) { return }
+        if pendingCalendarEvent == nil, voicePlanDraft == nil, !capturingPlan,
            let request = VoiceIntent.workBeforeEvent(words) {
             suggestBeforeEvent(request.title, minutes: request.minutes, deadline: request.deadline)
             return
@@ -2108,6 +2937,34 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
             return
         }
         let command = DeskCommand.parse(words)
+        if awaitingAppName {
+            awaitingAppName = false
+            if command == .unknown, AppNavigation.application(named: words) != nil {
+                handle(.openApp(words))
+                return
+            }
+        }
+        if pendingButtonPress != nil {
+            if command == .confirmButtonPress { confirmButtonPress(); return }
+            pendingButtonPress = nil
+            if command == .cancel { say("Button press cancelled."); return }
+        }
+        if let completion = pendingTaskCompletion {
+            if completion.expires <= Date() { pendingTaskCompletion = nil }
+            else {
+                let answer = DeskCommand.withoutGreeting(words).lowercased()
+                    .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".!?")))
+                if command == .confirmTaskCompletion || ["yes", "yes please", "mark it done"].contains(answer) {
+                    completeTask(completion.task, aloud: true)
+                    return
+                }
+                pendingTaskCompletion = nil
+                if command == .cancel || ["no", "no thanks"].contains(answer) {
+                    say("Kept “\(completion.task.title)” open.")
+                    return
+                }
+            }
+        }
         if command == .quickControls { showQuickControls(); return }
         if command == .readLinkedInPost { readLinkedInPost(); return }
         if command == .screenPlan || command == .linkedInSaved {
@@ -2140,13 +2997,24 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
             setPhase(.thinking, "Checking the hackathon details")
             interpretation = Task {
                 let result = await VoiceIntent.hackathonDetails(from: source)
-                guard !Task.isCancelled, active, NSApp.isActive else { return }
+                guard !Task.isCancelled, canContinueVoice else { return }
                 interpretation = nil
                 reportHackathon(result)
             }
             return
         }
         if pendingCalendarEvent != nil {
+            let answer = DeskCommand.withoutGreeting(words).lowercased()
+                .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".!?।")))
+            if ["yes", "yes please", "go ahead", "add it", "save it", "add it to my schedule", "put it on my calendar"].contains(answer) {
+                saveCalendarEvent()
+                return
+            }
+            if ["no", "don't add it", "do not add it", "no thanks"].contains(answer) {
+                pendingCalendarEvent = nil
+                say("Calendar event discarded.")
+                return
+            }
             switch command {
             case .saveCalendarEvent, .saveReminder, .cancel, .stop: handle(command)
             default: interpretSpeech(words, context: .calendarConfirmation)
@@ -2164,7 +3032,8 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         capturingPlan = false
         let plan: String
         switch command {
-        case .stop, .cancel, .savePlan, .reviewPlan, .ready: plan = ""
+        case .stop, .cancel, .savePlan, .reviewPlan, .ready, .completeTask, .confirmTaskCompletion,
+             .undoTaskCompletion, .pressButton, .confirmButtonPress: plan = ""
         default: plan = DeskCommand.planDraft(words, continuing: continuing)
         }
         if !plan.isEmpty {
@@ -2186,7 +3055,11 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
             else if let pendingFocus, pendingFocus.1 > now { context = .focusConfirmation }
             else if let projectLink, projectLink.1 > now { context = .projectLink }
             else { context = .none }
-            if context == .none, GeminiAdvice.brainstorming(words) { askGemini(words); return }
+            if context == .none, let enable = GeminiAdvice.chatToggle(words) {
+                setGeminiChat(enable, aloud: true)
+                return
+            }
+            if context == .none, !geminiChat, GeminiAdvice.brainstorming(words) { askGemini(words); return }
             interpretSpeech(words, context: context)
             return
         }
@@ -2220,7 +3093,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         interpretation?.cancel()
         interpretation = Task {
             let intent = await VoiceIntent.interpret(words, context: context)
-            guard !Task.isCancelled, active, NSApp.isActive else { return }
+            guard !Task.isCancelled, canContinueVoice else { return }
             interpretation = nil
             switch intent {
             case .command(let command):
@@ -2245,13 +3118,36 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
             case .hackathon:
                 reportHackathon(intent)
             case .unavailable:
-                say("Natural-language understanding is unavailable. Check Apple Intelligence in System Settings.")
+                if context == .none, geminiChat { askGemini(words, chat: true) }
+                else { say("Natural-language understanding is unavailable. Check Apple Intelligence in System Settings.") }
             default:
                 if context == .calendarConfirmation { say("Would you like me to add that event to Calendar or discard it?") }
                 else if context == .planDraft { say("Would you like me to save or discard that draft?") }
+                else if context == .none, geminiChat { askGemini(words, chat: true) }
                 else { say("I heard you. What would you like me to do with that?") }
             }
         }
+    }
+
+    private func handleSelectedScreen(_ words: String) -> Bool {
+        guard VoiceIntent.isSelectedScheduleRequest(words) else { return false }
+        guard let selection = selectedScreenContext, selection.expires > Date() else {
+            say("Select the event on screen with Option P, or tell me its name, day and time.")
+            return true
+        }
+        setPhase(.thinking, "Checking the selected event")
+        interpretation?.cancel()
+        interpretation = Task {
+            let intent = await VoiceIntent.interpretSelectedSchedule(selection.text)
+            guard !Task.isCancelled, canContinueVoice else { return }
+            interpretation = nil
+            if case .calendarEvent(let draft) = intent {
+                presentCalendarDraft(draft)
+            } else {
+                say("What event should I schedule, and on which day and time?")
+            }
+        }
+        return true
     }
 
     private func presentCalendarDraft(_ draft: VoiceIntent.CalendarDraft) {
@@ -2300,6 +3196,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
             }
             do {
                 try events.save(event, span: .thisEvent)
+                refreshDashboard()
                 say(draft.isReminder ? "Saved the Calendar alert for \(draft.title)." : "Added \(draft.title) to your calendar.")
             } catch {
                 say("Calendar couldn’t save that event. Try again when your calendar is available.")
@@ -2344,7 +3241,8 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         let line = AVSpeechUtterance(string: message)
         let hindi = message.range(of: #"\p{Devanagari}"#, options: .regularExpression) != nil
         let selected = settings.string(forKey: "speechLanguage") ?? "en-IN"
-        line.voice = AVSpeechSynthesisVoice(language: hindi ? "hi-IN" : selected == "hi-IN" ? "en-IN" : selected)
+        line.voice = (!hindi && selected == "en-IN" ? AVSpeechSynthesisVoice(identifier: "com.apple.voice.Tara") : nil)
+            ?? AVSpeechSynthesisVoice(language: hindi ? "hi-IN" : selected == "hi-IN" ? "en-IN" : selected)
             ?? AVSpeechSynthesisVoice(language: "en-US")
         utteranceID = ObjectIdentifier(line)
         if speaker.isSpeaking { speaker.stopSpeaking(at: .immediate) }
@@ -2356,7 +3254,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
     private var canInterruptReply = false
 
     private func interruptReply() {
-        guard active, NSApp.isActive, canInterruptReply, utteranceID != nil else { return }
+        guard canContinueVoice, canInterruptReply, utteranceID != nil else { return }
         // The interruption can only stop playback; the next turn still verifies the speaker.
         canInterruptReply = false
         utteranceID = nil
@@ -2475,7 +3373,8 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
     private func startFocus(_ project: DeskPlan.Project?, hindi: Bool = false) {
         let file = settings.bool(forKey: "privateSyncEnabled") ? accountHost.macFile
             : settings.string(forKey: "sharedPlan").map { URL(fileURLWithPath: $0) }
-        focusSession = (UUID().uuidString, project?.title ?? "Focus session", project?.step ?? "Focus work", Date(), file)
+        focusSession = (UUID().uuidString, project?.title ?? "Focus session", project?.step ?? "Focus work", Date(), file, project)
+        refreshDashboard()
         projectLink = project?.link.map { ($0, Date().addingTimeInterval(75)) }
         focusTimer = Timer.scheduledTimer(withTimeInterval: 25 * 60, repeats: false) { [weak self] _ in
             DispatchQueue.main.async { self?.finishFocus() }
@@ -2490,6 +3389,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         focusTimer?.invalidate()
         focusTimer = nil
         focusSession = nil
+        refreshDashboard()
         let end = min(Date(), session.start.addingTimeInterval(25 * 60))
         let seconds = max(0, Int(end.timeIntervalSince(session.start)))
         if let file = session.file {
@@ -2528,7 +3428,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
             saveFocusLogs(remaining)
             let message = remaining.isEmpty ? "Focus time saved to the shared plan." :
                 "Some focus time is saved on this Mac. Say retry focus log when the shared file is available."
-            if report && active && NSApp.isActive { say(message) }
+            if report && canContinueVoice { say(message) }
             else { setReply(message) }
             if remaining.contains(where: { entry in !logs.contains(where: { $0.id == entry.id }) }) { flushFocusLogs() }
         }
@@ -2546,16 +3446,15 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
     private func handle(_ command: DeskCommand, hindi: Bool = false) {
         switch command {
         case .stop:
-            stop("Microphone off")
-            if settings.bool(forKey: "localWakeEnabled") && !hindi {
-                setReply("Conversation ended. Say Jeevan when you need me again.")
-            } else {
-                setReply(hindi ? "ठीक है, माइक बंद कर दिया।" : "Listening stopped.")
-            }
+            sleepAssistant()
+            if hindi { setReply("ठीक है, बातचीत रोक दी। फिर से शुरू करने के लिए Wake Jeevan दबाओ।") }
         case .ready: say("Hmm?")
         case .quickControls: showQuickControls()
+        case .scheduledJobs: showScheduledJobs()
         case .quietMode(let enabled): setQuietMode(enabled)
         case .scroll(let up, let inJeevan): scrollPage(up: up, inJeevan: inJeevan)
+        case .pressButton(let label): previewButtonPress(label)
+        case .confirmButtonPress: confirmButtonPress()
         case .help: say("Try start my day, start focus, continue my portfolio, review my progress, or open Calendar.")
         case .time: say(DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .short))
         case .date: say(DateFormatter.localizedString(from: Date(), dateStyle: .full, timeStyle: .none))
@@ -2566,13 +3465,17 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         case .sharedPlan: readSharedPlan(progress: false)
         case .progress: readSharedPlan(progress: true)
         case .workload:
-            let plan = workload()
-            if let next = plan.ready.first {
-                say("Start with \(next.title). \(next.step). You have \(plan.ready.count) ready tasks and \(plan.review.count) items to review. Say start my next task for a timer.")
-            } else {
-                say("No tasks are ready. Dictate a plan or review considering opportunities in Workload manager.")
-            }
+            say(workload().brief)
         case .nextTask: prepareNextTask()
+        case .completeTask(let name):
+            guard let task = completionTarget(name) else {
+                say(name.isEmpty ? "Which task did you finish? Tell me its name." : "I couldn’t find a unique open task called “\(name)”. Tell me the title from your work list.")
+                return
+            }
+            pendingTaskCompletion = (task, Date().addingTimeInterval(60))
+            say("Mark “\(task.title)” done? Say “Yes, mark that task as complete” or “Cancel.”")
+        case .confirmTaskCompletion: say("Tell me which task you completed first.")
+        case .undoTaskCompletion: undoTaskCompletion(aloud: true)
         case .dictatePlan:
             capturingPlan = true
             say("Tell me what to add to your plan. I’ll read it back before saving.")
@@ -2625,13 +3528,44 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
             stop("Microphone off · opening project")
             NSWorkspace.shared.open(url)
         case .openApp(let name):
+            guard !name.isEmpty else {
+                awaitingAppName = active
+                say(active ? "Which app should I open? Tell me its name." : "Include the app name. Try “Open Calculator”.")
+                return
+            }
             guard let url = AppNavigation.application(named: name) else {
                 say("I couldn’t find one installed app with that name. Try saying its full name."); return
             }
-            stop("Microphone off · opening app")
+            if Bundle(url: url)?.bundleIdentifier == Bundle.main.bundleIdentifier {
+                showWindow()
+                setReply("Jeevan Desk is open.")
+                return
+            }
+            let inBackground = active && backgroundVoice
+            if inBackground {
+                stopCapture()
+                setPhase(.thinking, "Opening " + name)
+            } else {
+                stop("Microphone off · opening app")
+            }
+            let request = UUID()
+            appOpeningRequest = request
             setReply("Opening " + name)
-            NSWorkspace.shared.openApplication(at: url, configuration: .init()) { [weak self] _, error in
-                if error != nil { DispatchQueue.main.async { self?.setReply("The app could not be opened.") } }
+            let options = NSWorkspace.OpenConfiguration()
+            options.activates = true
+            NSWorkspace.shared.openApplication(at: url, configuration: options) { [weak self] opened, error in
+                DispatchQueue.main.async {
+                    guard let self, self.appOpeningRequest == request else { return }
+                    self.appOpeningRequest = nil
+                    let result: String
+                    if let opened, error == nil {
+                        result = "Opened " + (opened.localizedName ?? name) + "."
+                    } else {
+                        result = "Couldn’t open “\(name)”. " + (error?.localizedDescription ?? "macOS did not return a running app.")
+                    }
+                    if inBackground && self.canContinueVoice { self.say(result) }
+                    else { self.setReply(result) }
+                }
             }
         case .folder(let folder):
             let home = FileManager.default.homeDirectoryForCurrentUser
@@ -2696,22 +3630,133 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
     }
 
     @objc private func openVoiceNotes() {
-        showVoiceNotes(query: "")
+        openMemory()
     }
 
-    private func showVoiceNotes(query: String) {
+    private func handleMemory(_ words: String, aloud: Bool) -> Bool {
+        guard let request = MemoryFolder.request(words) else { return false }
+        switch request {
+        case .open(let folder):
+            if folder == "Schedule" {
+                showSchedule(week: true, listEvents: true)
+            } else {
+                showVoiceNotes(query: "", folder: folder)
+            }
+        case .save(let folder, let text):
+            fileMemory(text, folder: folder, aloud: aloud)
+        }
+        return true
+    }
+
+    private func showRequestedView(_ words: String) -> Bool {
+        let phrase = DeskCommand.withoutGreeting(words).lowercased()
+            .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".!?।")))
+        switch phrase {
+        case "show my plan", "show me my plan", "open my plan", "show my workload":
+            showWindow()
+            showWorkload()
+        case "show my schedule", "show me my schedule", "open my schedule", "show my calendar",
+             "show my week", "show my week schedule":
+            showWindow()
+            showWeekSchedule()
+        case "show my schedule today", "show today's schedule", "show my day":
+            showWindow()
+            showToday()
+        case "show my plans", "open my plans", "show my memory", "open my memory":
+            showWindow()
+            openMemory()
+        default: return false
+        }
+        return true
+    }
+
+    private func fileMemory(_ text: String, folder: String, aloud: Bool) {
+        withVoiceNotes(adding: text, filing: folder) { result in
+            let destination = MemoryFolder.title(folder)
+            let message: String
+            if !result.saved { message = "I couldn’t save that in \(destination)." }
+            else if !result.synced { message = "Saved in \(destination) on this Mac. Sync will retry when you open Memory." }
+            else { message = "Saved in \(destination)." }
+            if aloud { self.say(message) } else { self.setReply(message) }
+        }
+    }
+
+    private func openMemory() {
         stop("Microphone off")
-        withVoiceNotes { result in self.showVoiceNotesPanel(query: query, result: result) }
+        withVoiceNotes { result in
+            let folders = MemoryFolder.folders(in: result.entries)
+            let picker = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 370, height: 32))
+            for folder in folders {
+                let count = result.entries.filter { MemoryFolder.includes(folder, note: $0) }.count
+                picker.addItem(withTitle: "\(MemoryFolder.title(folder))   ·   \(count)")
+                let symbol = folder == "Personality" ? "person.crop.circle" :
+                    folder == "Schedule" ? "calendar" : folder == "Notes" ? "note.text" : "folder"
+                picker.lastItem?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            }
+            let alert = NSAlert()
+            alert.messageText = "Memory"
+            alert.informativeText = "Browse what Jeevan remembers. Each named plan has its own folder."
+            alert.accessoryView = picker
+            alert.addButton(withTitle: "Open folder")
+            alert.addButton(withTitle: "Close")
+            alert.addButton(withTitle: "File a note")
+            alert.addButton(withTitle: "Open Calendar")
+            switch alert.runModal().rawValue {
+            case NSApplication.ModalResponse.alertFirstButtonReturn.rawValue:
+                guard folders.indices.contains(picker.indexOfSelectedItem) else { return }
+                self.showVoiceNotesPanel(query: "", result: result, folder: folders[picker.indexOfSelectedItem])
+            case NSApplication.ModalResponse.alertThirdButtonReturn.rawValue:
+                self.promptToFileMemory()
+            case NSApplication.ModalResponse.alertThirdButtonReturn.rawValue + 1:
+                self.showWeekSchedule()
+            default: break
+            }
+        }
     }
 
-    private func showVoiceNotesPanel(query: String, result: VoiceNotes.Result) {
+    private func promptToFileMemory(folder: String? = nil) {
         let alert = NSAlert()
-        alert.messageText = "Voice notes"
+        alert.messageText = "File a note"
+        alert.informativeText = "Choose a folder. Use Plans / followed by a name for a separate plan."
+        let name = NSTextField(string: folder.map(MemoryFolder.title) ?? "")
+        name.placeholderString = "Folder, e.g. Plans / Hackathon"
+        name.setAccessibilityLabel("Memory folder")
+        let note = NSTextField(string: "")
+        note.placeholderString = "What should Jeevan remember?"
+        note.setAccessibilityLabel("Memory note")
+        let form = NSStackView(views: [name, note])
+        form.orientation = .vertical
+        form.frame = NSRect(x: 0, y: 0, width: 370, height: 58)
+        alert.accessoryView = form
+        alert.window.initialFirstResponder = folder == nil ? name : note
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let text = note.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let destination = MemoryFolder.name(name.stringValue), !text.isEmpty else {
+            setReply("Enter a folder name and something to remember.")
+            return
+        }
+        fileMemory(text, folder: destination, aloud: false)
+    }
+
+    private func showVoiceNotes(query: String, folder: String? = nil) {
+        stop("Microphone off")
+        withVoiceNotes { result in self.showVoiceNotesPanel(query: query, result: result, folder: folder) }
+    }
+
+    private func showVoiceNotesPanel(query: String, result: VoiceNotes.Result, folder: String? = nil) {
+        let alert = NSAlert()
+        alert.messageText = folder.map(MemoryFolder.title) ?? "Search memory"
+        if folder == "Schedule" { alert.informativeText = "Open Calendar for current events. Notes filed under Schedule are listed here." }
         let linked = settings.string(forKey: "voiceNotesFolder") != nil
         if linked && !result.synced { alert.informativeText = "Sync is unavailable. Showing saved and cached notes." }
         alert.addButton(withTitle: "Close")
         alert.addButton(withTitle: linked ? "Change sync folder" : "Link sync folder")
         if linked { alert.addButton(withTitle: "Disconnect sync") }
+        let addButtonIndex = linked ? 3 : 2
+        alert.addButton(withTitle: "File a note")
+        if folder == "Schedule" { alert.addButton(withTitle: "Open Calendar") }
         let search = NSSearchField(frame: NSRect(x: 0, y: 234, width: 410, height: 24))
         search.placeholderString = "Search voice notes"
         search.setAccessibilityLabel("Search voice notes")
@@ -2734,11 +3779,14 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         body.addSubview(search)
         body.addSubview(scroll)
         alert.accessoryView = body
-        let notes = result.notes
+        let notes = result.entries.filter { entry in folder.map { MemoryFolder.includes($0, note: entry) } ?? true }
         func update() {
-            let matches = notes.filter { DeskCommand.noteMatches($0, query: search.stringValue) }
-            results.string = notes.isEmpty ? "Say “Remember this” followed by a note to save it here."
-                : matches.isEmpty ? "No matching voice notes." : matches.joined(separator: "\n\n")
+            let matches = notes.filter { DeskCommand.noteMatches($0.text, query: search.stringValue) }
+            results.string = notes.isEmpty ? "No notes here yet. Choose File a note to add one."
+                : matches.isEmpty ? "No matching notes." : matches.map { entry in
+                    let path = entry.folder.map(MemoryFolder.title) ?? "Notes"
+                    return folder == nil || folder == "Plans" ? "\(path)\n\(entry.text)" : entry.text
+                }.joined(separator: "\n\n")
             results.scrollRangeToVisible(NSRange(location: 0, length: 0))
         }
         update()
@@ -2748,11 +3796,19 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         }
         defer { NotificationCenter.default.removeObserver(observer) }
         alert.window.initialFirstResponder = search
+        NSApp.activate(ignoringOtherApps: true)
         let choice = alert.runModal()
         if choice == .alertSecondButtonReturn { linkVoiceNotesFolder() }
         if choice == .alertThirdButtonReturn && linked {
             settings.removeObject(forKey: "voiceNotesFolder")
             setReply("Voice note sync disconnected.")
+        }
+        if choice.rawValue == NSApplication.ModalResponse.alertFirstButtonReturn.rawValue + addButtonIndex {
+            promptToFileMemory(folder: folder)
+        }
+        if folder == "Schedule",
+           choice.rawValue == NSApplication.ModalResponse.alertFirstButtonReturn.rawValue + addButtonIndex + 1 {
+            showWeekSchedule()
         }
     }
 
@@ -2768,7 +3824,8 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         }
     }
 
-    private func withVoiceNotes(adding text: String? = nil, then: @escaping (VoiceNotes.Result) -> Void) {
+    private func withVoiceNotes(adding text: String? = nil, filing destination: String? = nil,
+                                then: @escaping (VoiceNotes.Result) -> Void) {
         let request = UUID()
         noteRequest = request
         let folder = settings.string(forKey: "voiceNotesFolder").map { URL(fileURLWithPath: $0, isDirectory: true) }
@@ -2778,7 +3835,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         setPhase(.thinking, detail)
         setReply(detail + "…")
         Task {
-            let result = await VoiceNotes.update(folder: folder, device: device, adding: text)
+            let result = await VoiceNotes.update(folder: folder, device: device, adding: text, filing: destination)
             guard noteRequest == request else { return }
             noteRequest = nil
             if !active { setPhase(.standby, "Microphone off") }
@@ -2800,6 +3857,21 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
 @main
 enum DeskAssistantApp {
     @MainActor static func main() {
+        if CommandLine.arguments.contains("--private-plan-brief") {
+            let limit = 4 * 1024 * 1024
+            guard let data = try? FileHandle.standardInput.read(upToCount: limit + 1),
+                  data.count <= limit, let plan = try? JSONDecoder().decode(DeskPlan.self, from: data),
+                  plan.format == "opportunity-desk", plan.version == 1 else { exit(EXIT_FAILURE) }
+            let stored = UserDefaults.standard.data(forKey: "taskCompletions") ?? Data()
+            let completed = Set(((try? JSONDecoder().decode([DeskAssistant.TaskCompletion].self, from: stored)) ?? []).map(\.id))
+            let now = Date()
+            var workload = plan.workload(now: now, calendar: .current)
+            if !completed.isEmpty { workload.ready.removeAll { completed.contains($0.completionID) } }
+            workload.includeWorkLists([plan.workLists?["mac"] ?? "", plan.workLists?["android"] ?? ""],
+                                      now: now, calendar: .current, completed: completed)
+            print(String(workload.brief.prefix(4_000)))
+            return
+        }
         signal(SIGPIPE, SIG_IGN)
         if CommandLine.arguments.contains("--self-test") {
             precondition(DeskCommand.parse("Hey, bro, आज क्या करना है भाई?") == .today)
@@ -2808,6 +3880,17 @@ enum DeskAssistantApp {
             precondition(DeskCommand.parse("Save plan") == .savePlan(share: false))
             precondition(DeskCommand.parse("Save and share plan") == .savePlan(share: true))
             precondition(DeskCommand.parse("Review plan") == .reviewPlan)
+            precondition(DeskCommand.parse("I completed this task.") == .completeTask(""))
+            precondition(DeskCommand.parse("I completed COSMOTHON registration.") == .completeTask("COSMOTHON registration"))
+            precondition(DeskCommand.parse("Mark register as done.") == .completeTask("register"))
+            precondition(DeskCommand.parse("Undo completion") == .undoTaskCompletion)
+            precondition(DeskCommand.parse("Jeevan, open the Calculator app.") == .openApp("calculator"))
+            precondition(DeskCommand.parse("Please launch the app Safari.") == .openApp("safari"))
+            precondition(DeskCommand.parse("Open the app") == .openApp(""))
+            precondition(DeskCommand.parse("Click the Show Details button.") == .pressButton("Show Details"))
+            precondition(DeskCommand.parse("Show the side bar button") == .pressButton("Show Sidebar"))
+            precondition(DeskCommand.parse("Confirm button press") == .confirmButtonPress)
+            precondition(DeskCommand.parse("Don't click Cancel") == .unknown)
             precondition(DeskCommand.parse("Cancel plan") == .cancel)
             precondition(DeskCommand.parse("Jeevan") == .ready)
             precondition(DeskCommand.parse("Hey Jeevan, plan my week") == .week)
@@ -2827,6 +3910,11 @@ enum DeskAssistantApp {
             precondition(DeskCommand.parse("Look up my notes about COSMOTHON") == .findNotes("COSMOTHON"))
             precondition(DeskCommand.parse("Look up my schedule") == .week)
             precondition(GeminiAdvice.brainstorming("Help me brainstorm a demo"))
+            precondition(GeminiAdvice.chatToggle("Jeevan, let’s chat") == true)
+            precondition(GeminiAdvice.chatToggle("End chat.") == false)
+            precondition(GeminiAdvice.chatToggle("Remember this: let’s chat") == nil)
+            precondition(DeskCommand.parse("Remember that I study best after lunch") == .remember("I study best after lunch"))
+            precondition(DeskCommand.parse("What do you remember about lunch?") == .readNotes("lunch"))
             precondition(!GeminiAdvice.brainstorming("Remember this: brainstorm a demo"))
             let searchFixture = Data(#"{"candidates":[{"content":{"parts":[{"text":"Results"}]},"groundingMetadata":{"groundingChunks":[{"web":{"uri":"https://example.org/event","title":"Organizer"}},{"web":{"uri":"file:///private","title":"Invalid"}}],"searchEntryPoint":{"renderedContent":"<div>Search suggestions</div>"}}}]}"#.utf8)
             let searchAnswer = try! GeminiAdvice.decodeSearch(searchFixture)
@@ -2839,6 +3927,11 @@ enum DeskAssistantApp {
             precondition(VoiceIntent.route("saveEvent", detail: "", context: .calendarConfirmation) == .command(.saveCalendarEvent))
             precondition(VoiceIntent.CalendarDraft.parse(title: "Practice", localStart: "2099-02-30 14:30", minutes: 30) == nil)
             precondition(VoiceIntent.CalendarDraft.parse(title: "Practice", localStart: "2099-02-28 14:30", minutes: 30) != nil)
+            if case .calendarEvent(let draft)? = VoiceIntent.scheduleEvent("Add demo rehearsal tomorrow at 6 PM for 45 minutes to my schedule") {
+                precondition(draft.title == "demo rehearsal" && draft.minutes == 45 && !draft.isReminder)
+            } else { preconditionFailure("Explicit calendar request should create a draft") }
+            precondition(VoiceIntent.scheduleEvent("Schedule a job") == nil)
+            precondition(VoiceIntent.isSelectedScheduleRequest("Add this to my schedule"))
             precondition(VoiceIntent.route("savePlan", detail: "", context: .none) == .clarify)
             precondition(VoiceIntent.route("savePlan", detail: "", context: .planDraft) == .command(.savePlan(share: false)))
             precondition(VoiceIntent.route("confirmShortcut", detail: "", context: .focusConfirmation) == .clarify)
@@ -2889,6 +3982,7 @@ enum DeskAssistantApp {
             precondition(VoiceIntent.reminder("Don't remind me tomorrow at 6 PM", now: reminderNow, zone: reminderZone) == nil)
             precondition(DeskCommand.parse("Save the reminder") == .saveReminder)
             precondition(DeskCommand.parse("Open quick controls") == .quickControls)
+            precondition(DeskCommand.parse("Jeevan, open desktop voice control") == .openApp("freefall"))
             precondition(DeskCommand.parse("Turn on quiet mode") == .quietMode(true))
             precondition(DeskCommand.parse("Speak again") == .quietMode(false))
             precondition(DeskCommand.parse("Scroll down") == .scroll(up: false, inJeevan: false))
@@ -2902,6 +3996,8 @@ enum DeskAssistantApp {
             precondition(!OwnerVoice.matches([0, 1], profile: [[1, 0], [0.9, 0.1], [1, 0.1]]))
             precondition(DeskCommand.parse("Review my progress") == .progress)
             precondition(DeskCommand.parse("Show my prep plan") == .sharedPlan)
+            precondition(DeskCommand.parse("What’s my plan?") == .workload)
+            precondition(DeskCommand.parse("Whats my plan") == .workload)
             let calendar = Calendar(identifier: .gregorian)
             let start = calendar.date(from: DateComponents(year: 2026, month: 11, day: 29, hour: 9))!
             let end = start.addingTimeInterval(30 * 60)
@@ -2981,6 +4077,23 @@ enum DeskAssistantApp {
                 .workload(now: when, calendar: utc)
             precondition(workload.ready.map(\.title) == ["Timeboxed contribution", "Future internship", "Portfolio"])
             precondition(workload.review == ["Old application · check cutoff", "Hackathon · considering"])
+            var india = Calendar(identifier: .gregorian)
+            india.timeZone = reminderZone
+            var mixed = DeskPlan.Workload()
+            mixed.includeWorkLists(["""
+            COSMOTHON — Submit Round 1 by 13 Dec 2026, 11:59 p.m. IST. Use the organizer’s PPT template and export a PDF up to 20 MB.
+            COSMOTHON — Check Round 1 results on 14 Dec. Demo day is 20 Dec.
+            COSMOTHON — Official details: https://www.cosmino.space/hackathon
+            outline project tasks
+            COSMOTHON — Register by 12 Dec 2026, 11:59 p.m. IST.
+            """], now: when, calendar: india)
+            precondition(mixed.ready.map(\.title) == ["COSMOTHON — Register", "COSMOTHON — Submit Round 1", "outline project tasks"])
+            precondition(mixed.ready[1].step.contains("PPT template"))
+            precondition(mixed.references.count == 1 && mixed.milestones.count == 1)
+            var afterCompletion = DeskPlan.Workload()
+            afterCompletion.includeWorkLists(["COSMOTHON — Register by 12 Dec 2026, 11:59 p.m. IST.", "outline project tasks"],
+                                             now: when, calendar: india, completed: [mixed.ready[0].completionID])
+            precondition(afterCompletion.ready.map(\.title) == ["outline project tasks"])
             do {
                 let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
                 let file = directory.appendingPathComponent("plan.json")
@@ -3018,6 +4131,27 @@ enum DeskAssistantApp {
             return
         }
         let app = NSApplication.shared
+        if let index = CommandLine.arguments.firstIndex(of: "--self-test-voice-indicator"),
+           CommandLine.arguments.indices.contains(index + 1) {
+            let folder = URL(fileURLWithPath: CommandLine.arguments[index + 1], isDirectory: true)
+            try! FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let indicator = AssistantVoiceIndicator()
+            for phase in [AssistantPhase.listening, .thinking, .speaking] {
+                try! indicator.snapshot(phase: phase, to: folder.appendingPathComponent(phase.rawValue.lowercased() + ".png"))
+            }
+            return
+        }
+        if CommandLine.arguments.contains("--self-test-task-completion") {
+            let suite = "app.opportunitydesk.test.\(UUID().uuidString)"
+            let settings = UserDefaults(suiteName: suite)!
+            defer { settings.removePersistentDomain(forName: suite) }
+            settings.set(true, forKey: "quietReplies")
+            let delegate = DeskAssistant(settings: settings)
+            precondition(delegate.verifyWindow() && delegate.verifyTaskCompletion())
+            precondition(delegate.verifyScheduledJobs())
+            print("Mac task completion, priority, undo and scheduled-job checks passed.")
+            return
+        }
         let delegate = DeskAssistant()
         if let check = CommandLine.arguments.firstIndex(of: "--self-test-window") {
             let snapshot = CommandLine.arguments.dropFirst(check + 1).first

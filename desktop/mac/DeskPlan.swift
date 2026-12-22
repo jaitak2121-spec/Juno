@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 struct DeskPlan: Decodable {
@@ -84,11 +85,83 @@ struct DeskPlan: Decodable {
         let title: String
         let step: String
         let link: URL?
+        var cutoff: Date? = nil
+        var detail: String? = nil
+        var workListSource: String? = nil
+
+        var instruction: String { step.isEmpty ? title : "\(title) · \(step)" }
+        var completionID: String {
+            let identity = workListSource.map { ["work list", $0] } ?? ["plan step", title, step]
+            let key = identity.map { "\($0.utf8.count):\($0)" }.joined()
+            return SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
+        }
     }
 
     struct Workload {
         var ready: [Project] = []
         var review: [String] = []
+        var milestones: [String] = []
+        var references: [(name: String, url: URL)] = []
+
+        var brief: String {
+            guard let next = ready.first else { return "There are no ready tasks in your workload." }
+            let following = ready.dropFirst().prefix(2).map(\.title)
+            return "Start with \(next.instruction)." +
+                (following.isEmpty ? "" : "\nNext up: " + following.joined(separator: ", ") + ".")
+        }
+
+        mutating func includeWorkLists(_ lists: [String], now: Date, calendar: Calendar, completed: Set<String> = []) {
+            var seen = Set<String>()
+            for raw in lists.joined(separator: "\n").split(whereSeparator: \.isNewline) {
+                let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !line.isEmpty, seen.insert(line).inserted else { continue }
+                let parts = line.components(separatedBy: " — ")
+                let name = parts.count > 1 ? parts[0] : ""
+                let body = parts.dropFirst().isEmpty ? line : parts.dropFirst().joined(separator: " — ")
+                if body.range(of: #"(?i)^(?:official details|reference|source|link)\s*:"#,
+                              options: .regularExpression) != nil ||
+                    body.range(of: #"^https?://"#, options: .regularExpression) != nil {
+                    if let range = body.range(of: #"https?://[^\s]+"#, options: .regularExpression),
+                       let url = URL(string: String(body[range])), url.host != nil, url.user == nil, url.password == nil,
+                       !references.contains(where: { $0.url == url }) {
+                        references.append((name.isEmpty ? "Reference" : name, url))
+                    }
+                    continue
+                }
+                if body.range(of: #"(?i)^(?:(?:check|watch for) .{0,100}results\b|(?:demo day|final results)\b)"#,
+                              options: .regularExpression) != nil {
+                    milestones.append(line)
+                    continue
+                }
+                let deadline = body.range(of: #"(?i)\s+by\s+(?=\d{1,2}\s+[A-Z]|[A-Z]{3,9}\s+\d{1,2}|\d{4}-)"#,
+                                          options: .regularExpression)
+                let action = (deadline.map { String(body[..<$0.lowerBound]) } ?? body)
+                let cutoff = deadline.flatMap {
+                    VoiceIntent.hackathonCutoff(String(body[$0.upperBound...]), spoken: false,
+                                               now: now, localZone: calendar.timeZone)
+                }
+                let title = name.isEmpty ? action : name + " — " + action
+                var step = ""
+                if action.range(of: #"(?i)^submit\b"#, options: .regularExpression) != nil,
+                   body.localizedCaseInsensitiveContains("PPT template") {
+                    step = "Open the organizer’s PPT template and draft the slides."
+                }
+                // Keep the full source text accessible when splitting out a dated action.
+                let task = Project(title: cutoff != nil ? title : line, step: step, link: nil,
+                                   cutoff: cutoff, detail: cutoff != nil ? body : nil, workListSource: line)
+                guard completed.isEmpty || !completed.contains(task.completionID) else { continue }
+                if let cutoff, cutoff <= now {
+                    review.append(title + " · cutoff passed")
+                    continue
+                }
+                ready.append(task)
+            }
+            ready = ready.enumerated().sorted { first, second in
+                let a = first.element.cutoff ?? .distantFuture
+                let b = second.element.cutoff ?? .distantFuture
+                return a == b ? first.offset < second.offset : a < b
+            }.map(\.element)
+        }
     }
 
     func workload(now: Date, calendar: Calendar) -> Workload {
@@ -123,7 +196,7 @@ struct DeskPlan: Decodable {
             if !checklist.isEmpty && index >= checklist.count { continue }
             let next = nonempty(item.resumeStep) ?? (checklist.indices.contains(index) ? checklist[index] : "Review the prep checklist.")
             candidates.append((Project(title: item.title, step: next,
-                                       link: projectLink(nonempty(item.resumeLink) ?? item.link)), cutoff))
+                                       link: projectLink(nonempty(item.resumeLink) ?? item.link), cutoff: cutoff), cutoff))
         }
         workload.ready = candidates.sorted {
             ($0.cutoff ?? .distantFuture) < ($1.cutoff ?? .distantFuture)
@@ -324,12 +397,13 @@ final class PrivateSyncHost {
             try Data(#"{"format":"opportunity-desk","version":1}"#.utf8).write(to: macFile, options: .atomic)
         }
         try? files.removeItem(at: directory.appendingPathComponent("pairing.json"))
-        guard let script = Bundle.main.url(forResource: "account_sync", withExtension: "py") else {
+        guard let script = Bundle.main.url(forResource: "account_sync", withExtension: "py"),
+              let executable = Bundle.main.executableURL else {
             throw CocoaError(.fileNoSuchFile)
         }
         let command = Process()
         command.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        command.arguments = ["python3", script.path, directory.path]
+        command.arguments = ["python3", script.path, directory.path, "--planner", executable.path]
         command.environment = ["PATH": "/opt/homebrew/bin:/usr/local/bin:/Library/Frameworks/Python.framework/Versions/Current/bin:/usr/bin:/bin",
                                "PYTHONDONTWRITEBYTECODE": "1"]
         command.standardOutput = FileHandle.nullDevice

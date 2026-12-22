@@ -6,15 +6,24 @@ import ipaddress
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import socket
 import ssl
 import subprocess
+import time
+import uuid
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 LIMIT = 2 * 1024 * 1024
 COLLECTIONS = ("opportunities", "goals", "sessions", "targets", "focus")
 EMPTY = {"format": "opportunity-desk", "version": 1}
+DESKTOP_APPS = {
+    "calculator": ("Calculator", "com.apple.calculator"),
+    "calendar": ("Calendar", "com.apple.iCal"),
+    "notes": ("Notes", "com.apple.Notes"),
+    "reminders": ("Reminders", "com.apple.reminders"),
+}
 
 
 def read(path, default):
@@ -61,7 +70,77 @@ def combined(phone, mac):
     return {**phone, "sessions": list(entries.values()), "workLists": lists}
 
 
-def handler(root, secret):
+def plan_report(root, planner):
+    snapshot = combined(read(root / "android.json", EMPTY), read(root / "mac.json", EMPTY))
+    report = subprocess.run([planner, "--private-plan-brief"], input=json.dumps(snapshot).encode(),
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True, timeout=4)
+    return report.stdout.decode().strip()
+
+
+def queue_plan_report(root, request):
+    if not isinstance(request, dict) or not isinstance(request.get("id"), str):
+        raise ValueError("Invalid job identifier.")
+    ident = str(uuid.UUID(request["id"]))
+    due = request["due"]
+    if type(due) is not int or due > int(time.time() * 1000) + 366 * 86400 * 1000 or due < 0:
+        raise ValueError("Invalid job time.")
+    kind = request.get("kind", "plan")
+    job = {"id": ident, "due": due}
+    if kind == "open-app":
+        app = request.get("app")
+        if not isinstance(app, str) or app not in DESKTOP_APPS:
+            raise ValueError("Unsupported Mac app.")
+        job.update(kind=kind, app=app, title=f"Open {DESKTOP_APPS[app][0]}")
+    elif kind != "plan":
+        raise ValueError("Unsupported Mac job.")
+    path = root / "phone-jobs.json"
+    jobs = read(path, [])
+    if any(job["id"] == ident for job in jobs):
+        return
+    if sum("result" not in job for job in jobs) >= 20:
+        raise ValueError("Too many pending Mac jobs.")
+    queued = [job for job in jobs if "result" not in job]
+    finished = [job for job in jobs if "result" in job][-19:]
+    write(path, finished + queued + [job])
+
+
+def run_due_plan_report(root, planner):
+    if not planner:
+        return
+    path = root / "phone-jobs.json"
+    jobs = read(path, [])
+    due = [job for job in jobs if "result" not in job and job["due"] <= int(time.time() * 1000)]
+    if not due:
+        return
+    job = min(due, key=lambda item: item["due"])
+    if job.get("kind") == "open-app":
+        name, bundle = DESKTOP_APPS[job["app"]]
+        try:
+            subprocess.run(["/usr/bin/open", "-b", bundle], check=True, timeout=5, capture_output=True)
+            job["result"] = f"macOS accepted the request to open {name}."
+        except (OSError, subprocess.SubprocessError):
+            job["result"] = f"The Mac couldn’t open {name}."
+    else:
+        try:
+            job["result"] = plan_report(root, planner)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            job["result"] = "The Mac couldn’t prepare this brief. Try scheduling it again."
+    write(path, jobs)
+
+
+def wake_address(host, interfaces):
+    for block in re.split(r"(?m)(?=^[^\s:]+: flags=)", interfaces):
+        if not re.match(r"^en\d+: flags=", block):
+            continue
+        if not re.search(r"(?m)^\s+inet " + re.escape(host) + r"(?:\s|$)", block):
+            continue
+        hardware = re.search(r"(?mi)^\s+ether ([a-f0-9]{2}(?::[a-f0-9]{2}){5})(?:\s|$)", block)
+        if hardware:
+            return hardware[1].replace(":", "").lower()
+    return None
+
+
+def handler(root, secret, planner=None, wake_mac=None):
     class SyncHandler(BaseHTTPRequestHandler):
         def setup(self):
             super().setup()
@@ -81,8 +160,8 @@ def handler(root, secret):
             self.end_headers()
             self.wfile.write(data)
 
-        def allowed(self):
-            if self.path != "/sync":
+        def allowed(self, *paths):
+            if self.path not in paths:
                 self.send_error(404)
                 return False
             if not hmac.compare_digest(self.headers.get("Authorization", "").encode(), ("Bearer " + secret).encode()):
@@ -91,24 +170,47 @@ def handler(root, secret):
             return True
 
         def do_GET(self):
-            if not self.allowed():
+            if not self.allowed("/sync", "/plan-brief", "/plan-jobs"):
                 return
             try:
-                self.reply(200, combined(read(root / "android.json", EMPTY), read(root / "mac.json", EMPTY)))
-            except (ValueError, OSError):
+                if self.path == "/plan-jobs":
+                    self.reply(200, {**EMPTY, "jobs": read(root / "phone-jobs.json", [])})
+                    return
+                if self.path == "/plan-brief":
+                    if planner is None:
+                        self.send_error(404)
+                        return
+                    self.reply(200, {**EMPTY, "brief": plan_report(root, planner)})
+                    return
+                snapshot = combined(read(root / "android.json", EMPTY), read(root / "mac.json", EMPTY))
+                snapshot["desktopJobs"] = planner is not None
+                if wake_mac:
+                    snapshot["wakeMac"] = wake_mac
+                self.reply(200, snapshot)
+            except (ValueError, OSError, subprocess.SubprocessError):
                 self.send_error(503)
 
         def do_POST(self):
-            if not self.allowed():
+            if not self.allowed("/sync", "/plan-jobs"):
                 return
             try:
                 size = int(self.headers.get("Content-Length", "0"))
                 if not 0 < size <= LIMIT:
                     self.send_error(413)
                     return
-                plan = phone_plan(json.loads(self.rfile.read(size)))
+                data = json.loads(self.rfile.read(size))
+                if self.path == "/plan-jobs":
+                    if not planner:
+                        self.send_error(503)
+                        return
+                    queue_plan_report(root, data)
+                    self.reply(200, {**EMPTY, "queued": True, "kind": data.get("kind", "plan")})
+                    return
+                plan = phone_plan(data)
                 mac = read(root / "mac.json", EMPTY)
                 result = combined(plan, mac)
+                if wake_mac:
+                    result["wakeMac"] = wake_mac
                 write(root / "android.json", plan)
                 self.reply(200, result)
             except (ValueError, OSError, TypeError, KeyError):
@@ -117,7 +219,7 @@ def handler(root, secret):
     return SyncHandler
 
 
-def serve(root, host, port):
+def serve(root, host, port, planner=None):
     address = ipaddress.IPv4Address(host)
     if not any(address in ipaddress.IPv4Network(network) for network in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")):
         raise ValueError("Jeevan requires a private network address.")
@@ -144,7 +246,12 @@ def serve(root, host, port):
             # A client may abandon a connection after comparing its certificate pin.
             pass
 
-    with PrivateServer((host, port), handler(root, token)) as server:
+    try:
+        interfaces = subprocess.check_output(["/sbin/ifconfig", "-a"], text=True, timeout=2)
+        wake_mac = wake_address(host, interfaces)
+    except (OSError, subprocess.SubprocessError):
+        wake_mac = None
+    with PrivateServer((host, port), handler(root, token, planner, wake_mac)) as server:
         server.timeout = 2
         # Wrap after accept so connections without a TLS handshake cannot block the listening socket.
         accept = server.get_request
@@ -163,6 +270,11 @@ def serve(root, host, port):
         write(root / "pairing.json", {"code": f"jeevan1|{host}|{actual_port}|{fingerprint}|{token}"})
         while os.getppid() == parent:
             server.handle_request()
+            try:
+                run_due_plan_report(root, planner)
+            except (ValueError, OSError):
+                # A transient store failure must not stop plan sync or discard queued work.
+                pass
 
 
 def private_ip():
@@ -176,5 +288,6 @@ if __name__ == "__main__":
     cli.add_argument("root", type=Path)
     cli.add_argument("--host")
     cli.add_argument("--port", type=int, default=8874)
+    cli.add_argument("--planner")
     args = cli.parse_args()
-    serve(args.root, args.host or private_ip(), args.port)
+    serve(args.root, args.host or private_ip(), args.port, args.planner)

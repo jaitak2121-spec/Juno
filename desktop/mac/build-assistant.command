@@ -9,6 +9,7 @@ sdk=$(xcrun --sdk macosx --show-sdk-path)
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$source_dir/Info.plist" "$app/Contents/Info.plist"
 cp "$source_dir/speaker_embedding.py" "$source_dir/account_sync.py" "$app/Contents/Resources/"
+cp "$source_dir/Freefall-LICENSE" "$app/Contents/Resources/"
 for architecture in arm64 x86_64; do
     xcrun swiftc -swift-version 5 -O -target "$architecture-apple-macosx13.0" -sdk "$sdk" \
         -module-cache-path "$build_tmp/modules" "$source_dir/Commands.swift" "$source_dir/VoiceIntent.swift" "$source_dir/DeskPlan.swift" \

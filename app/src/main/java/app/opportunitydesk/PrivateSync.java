@@ -1,6 +1,12 @@
 package app.opportunitydesk;
 
+import android.net.ConnectivityManager;
+import android.net.NetworkCapabilities;
 import java.io.IOException;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.Inet4Address;
+import java.net.InetAddress;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -38,6 +44,87 @@ record PrivateSync(String host, int port, byte[] fingerprint, String token) {
     }
 
     JSONObject request(JSONObject snapshot) throws Exception {
+        return request("/sync", snapshot);
+    }
+
+    static boolean validWakeMac(String input) {
+        return input != null && input.matches("[a-f0-9]{12}") && !input.equals("000000000000")
+            && (Integer.parseInt(input.substring(0, 2), 16) & 1) == 0;
+    }
+
+    static byte[] wakePacket(String input) {
+        if (!validWakeMac(input)) throw new IllegalArgumentException("Invalid Mac network address.");
+        byte[] packet = new byte[102];
+        java.util.Arrays.fill(packet, 0, 6, (byte) 0xff);
+        for (int index = 0; index < 6; index++) {
+            byte section = (byte) Integer.parseInt(input.substring(index * 2, index * 2 + 2), 16);
+            for (int repeat = 0; repeat < 16; repeat++) packet[6 + repeat * 6 + index] = section;
+        }
+        return packet;
+    }
+
+    private static int addressNumber(byte[] bytes) {
+        return java.nio.ByteBuffer.wrap(bytes).getInt();
+    }
+
+    void wake(ConnectivityManager connectivity, String mac) throws IOException {
+        var target = InetAddress.getByName(host);
+        var payload = wakePacket(mac);
+        for (var network : connectivity.getAllNetworks()) {
+            var capabilities = connectivity.getNetworkCapabilities(network);
+            var link = connectivity.getLinkProperties(network);
+            if (link == null || capabilities == null ||
+                !(capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                    || capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))) continue;
+            for (var local : link.getLinkAddresses()) {
+                int prefix = local.getPrefixLength();
+                if (!(local.getAddress() instanceof Inet4Address) || prefix < 1 || prefix > 30) continue;
+                int mask = -1 << (32 - prefix);
+                int range = addressNumber(local.getAddress().getAddress()) & mask;
+                if ((addressNumber(target.getAddress()) & mask) != range) continue;
+                byte[] address = java.nio.ByteBuffer.allocate(4).putInt(range | ~mask).array();
+                try (var socket = new DatagramSocket()) {
+                    socket.setBroadcast(true);
+                    network.bindSocket(socket);
+                    socket.send(new DatagramPacket(payload, payload.length, InetAddress.getByAddress(address), 9));
+                    socket.send(new DatagramPacket(payload, payload.length, target, 9));
+                    return;
+                }
+            }
+        }
+        throw new IOException("Connect to the same local network as the paired Mac.");
+    }
+
+    String planBrief() throws Exception {
+        String brief = request("/plan-brief", null).optString("brief").trim();
+        if (brief.isEmpty()) throw new IOException("The Mac returned an empty plan brief.");
+        return brief;
+    }
+
+    void scheduleMacJob(long due, String app) throws Exception {
+        var job = new JSONObject();
+        job.put("id", java.util.UUID.randomUUID().toString());
+        job.put("due", due);
+        if (app != null) {
+            job.put("kind", "open-app");
+            job.put("app", app);
+            if (!request("/sync", null).optBoolean("desktopJobs")) {
+                throw new IOException("Update Jeevan Desk on the Mac before sending app commands.");
+            }
+        }
+        var response = request("/plan-jobs", job);
+        if (!response.optBoolean("queued") || (app != null && !"open-app".equals(response.optString("kind")))) {
+            throw new IOException("The Mac did not queue this job.");
+        }
+    }
+
+    org.json.JSONArray planJobs() throws Exception {
+        var jobs = request("/plan-jobs", null).optJSONArray("jobs");
+        if (jobs == null) throw new IOException("The Mac returned no job list.");
+        return jobs;
+    }
+
+    private JSONObject request(String path, JSONObject snapshot) throws Exception {
         var trust = new X509TrustManager() {
             @Override public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
 
@@ -58,7 +145,7 @@ record PrivateSync(String host, int port, byte[] fingerprint, String token) {
         };
         var ssl = SSLContext.getInstance("TLS");
         ssl.init(null, new TrustManager[]{trust}, null);
-        var address = new URL("https", host, port, "/sync");
+        var address = new URL("https", host, port, path);
         var connection = (HttpsURLConnection) address.openConnection(java.net.Proxy.NO_PROXY);
         connection.setSSLSocketFactory(ssl.getSocketFactory());
         // The pairing code binds this literal LAN address to one exact certificate.

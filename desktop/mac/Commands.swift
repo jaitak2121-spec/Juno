@@ -6,6 +6,9 @@ enum DeskCommand: Equatable {
     case saveCalendarEvent, saveReminder, planBeforeEvent, quickControls
     case linkedInSaved, readLinkedInPost
     case bookHackathonPrep
+    case completeTask(String), confirmTaskCompletion, undoTaskCompletion
+    case pressButton(String), confirmButtonPress
+    case scheduledJobs
     case playDhun(String), browserSearch(String), quietMode(Bool), scroll(up: Bool, inJeevan: Bool)
 
     var availableToGuest: Bool {
@@ -20,6 +23,8 @@ enum DeskCommand: Equatable {
     static func withoutGreeting(_ words: String) -> String {
         words.trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: #"(?i)^hey[, ]+(?:bro|(?:g|gee)[. -]*(?:one|1)|jeevan|jivan|जीवन)(?:[,.:!? ]+|$)"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"(?i)^(?:jeevan|jivan|जीवन)(?:[,.:!?]\s*|\s+(?=(?:open|launch|click|press)\b))"#,
+                                  with: "", options: .regularExpression)
     }
 
     static func casualHindi(_ words: String) -> Self? {
@@ -116,8 +121,21 @@ enum DeskCommand: Equatable {
         case "help", "what can you do", "show commands": return .help
         case "what time is it", "tell me the time", "time": return .time
         case "what is today", "what's the date", "what is the date", "date": return .date
-        case "manage my work", "show my workload", "what should i tackle next", "काम का प्लान दिखाओ", "kaam ka plan dikhao": return .workload
+        case "manage my work", "show my workload", "what should i tackle next", "what's my plan", "what’s my plan",
+             "whats my plan", "what is my plan", "show me my plan", "काम का प्लान दिखाओ", "kaam ka plan dikhao": return .workload
         case "start my next task", "start next task": return .nextTask
+        case "done", "task done", "this task is done", "i completed this task", "i completed the task",
+             "i finished this task", "i finished the task", "i'm done with this task", "mark this task done",
+             "mark this task as done", "ye kaam ho gaya", "ये काम हो गया": return .completeTask("")
+        case "confirm completion", "yes mark it done", "yes, mark it done", "yes mark that task as complete",
+             "yes, mark that task as complete": return .confirmTaskCompletion
+        case "undo completion", "undo task completion", "undo mark done": return .undoTaskCompletion
+        case "confirm button press", "yes press that button", "yes, press that button": return .confirmButtonPress
+        case "schedule a job", "schedule a task for later", "scheduled jobs", "show my scheduled jobs": return .scheduledJobs
+        case "show sidebar", "show the sidebar", "show the sidebar button", "show the side bar",
+             "show the side bar button", "click the show side bar button": return .pressButton("Show Sidebar")
+        case "hide sidebar", "hide the sidebar", "hide the sidebar button", "hide the side bar",
+             "hide the side bar button", "click the hide side bar button": return .pressButton("Hide Sidebar")
         case "plan this", "turn this into a plan", "update my plan", "add to my plan", "ये प्लान बना दो", "ye plan bana do": return .dictatePlan
         case "save plan", "confirm plan", "प्लान सेव करो", "plan save karo": return .savePlan(share: false)
         case "save and share plan", "save and share", "प्लान शेयर करो", "plan share karo": return .savePlan(share: true)
@@ -129,6 +147,8 @@ enum DeskCommand: Equatable {
         case "scroll up in jeevan": return .scroll(up: true, inJeevan: true)
         case "scroll down in jeevan": return .scroll(up: false, inJeevan: true)
         case "quick controls", "open quick controls", "show quick controls": return .quickControls
+        case "desktop voice control", "open desktop voice control", "start desktop voice control":
+            return .openApp("freefall")
         case "plan before an event", "fit work before a meeting", "find time before a meeting": return .planBeforeEvent
         case "save the event", "add the event", "confirm event": return .saveCalendarEvent
         case "save the reminder", "save reminder", "confirm reminder": return .saveReminder
@@ -142,6 +162,11 @@ enum DeskCommand: Equatable {
         case "finish focus", "end focus", "finish focus session": return .finishFocus
         case "retry focus log": return .retryLog
         case "open project link": return .openProject
+        case _ where lower.hasPrefix("i completed "): return .completeTask(rest("i completed ").trimmingCharacters(in: CharacterSet(charactersIn: ".!?।")))
+        case _ where lower.hasPrefix("i finished "): return .completeTask(rest("i finished ").trimmingCharacters(in: CharacterSet(charactersIn: ".!?।")))
+        case _ where lower.hasPrefix("mark ") && (lower.hasSuffix(" done") || lower.hasSuffix(" as done")):
+            let suffix = lower.hasSuffix(" as done") ? " as done" : " done"
+            return .completeTask(String(lower.dropFirst("mark ".count).dropLast(suffix.count)).trimmingCharacters(in: .whitespaces))
         case "plan my day", "plan today", "what should i do today", "daily brief", "daily briefing",
              "what's on my schedule today", "what is on my schedule today", "what's on my calendar today",
              "find time to focus": return .today
@@ -156,6 +181,13 @@ enum DeskCommand: Equatable {
         case "cancel", "cancel plan", "प्लान रद्द करो", "plan cancel karo", "cancel shortcut", "never mind": return .cancel
         default: break
         }
+        if let range = text.range(of: #"(?i)^(?:click|press)\s+(?:the\s+)?(?:button\s+)?"#, options: .regularExpression) {
+            let name = text[range.upperBound...]
+                .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".!?“”\"")))
+                .replacingOccurrences(of: #"(?i)\s+button$"#, with: "", options: .regularExpression)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "“”\""))
+            if !name.isEmpty, name.utf16.count <= 120 { return .pressButton(name) }
+        }
         if let match = text.range(of: #"(?i)\s+(?:on|in)\s+(?:dhun|dhoon|धुन)[.!?।]*$"#, options: .regularExpression),
            lower.hasPrefix("play "), let start = text.index(text.startIndex, offsetBy: 5, limitedBy: match.lowerBound) {
             let song = text[start..<match.lowerBound]
@@ -166,12 +198,12 @@ enum DeskCommand: Equatable {
             let name = String(lower.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
             if !name.isEmpty { return .resume(name) }
         }
-        let notePrefix = #"(?i)^(?:remember this|save a note|take a note|नोट कर लो|note kar lo)(?:\s*[:;,]\s*|\s+)"#
+        let notePrefix = #"(?i)^(?:remember this|remember that|save a note|take a note|नोट कर लो|note kar lo)(?:\s*[:;,]\s*|\s+)"#
         if let range = text.range(of: notePrefix, options: .regularExpression) {
             let note = String(text[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
             if !note.isEmpty { return .remember(note) }
         }
-        let readPrefix = #"(?i)^(?:read (?:my )?notes (?:about|for)|नोट पढ़ो|note padho)(?:\s*[:;,]\s*|\s+)"#
+        let readPrefix = #"(?i)^(?:read (?:my )?notes (?:about|for)|what do you remember about|नोट पढ़ो|note padho)(?:\s*[:;,]\s*|\s+)"#
         if let range = text.range(of: readPrefix, options: .regularExpression) {
             let query = String(text[range.upperBound...]).trimmingCharacters(in: CharacterSet(charactersIn: ".!?।")
                 .union(.whitespacesAndNewlines))
@@ -195,10 +227,19 @@ enum DeskCommand: Equatable {
             if !query.isEmpty { return .web(query) }
         }
         if lower.hasPrefix("run shortcut ") { return .shortcut(rest("run shortcut ").trimmingCharacters(in: CharacterSet(charactersIn: ".!?"))) }
-        if lower.hasPrefix("open ") || lower.hasPrefix("show ") {
+        if lower.hasPrefix("show ") {
             let name = String(lower.dropFirst(5))
             if ["downloads", "documents", "desktop", "home"].contains(name) { return .folder(name) }
-            if lower.hasPrefix("open ") { return .openApp(name) }
+        }
+        if let opening = lower.range(of: #"^(?:(?:(?:can|could|would) you|please)\s+)?(?:open|launch)\b\s*"#,
+                                     options: .regularExpression) {
+            let requested = String(lower[opening.upperBound...])
+            let name = requested
+                .replacingOccurrences(of: #"^(?:the\s+)?(?:app(?:lication)?\s+)?|\s+app(?:lication)?$"#,
+                                      with: "", options: .regularExpression)
+                .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"“”")))
+            if ["downloads", "documents", "desktop", "home"].contains(name) { return .folder(name) }
+            return .openApp(["app", "application", "the app", "the application"].contains(name) ? "" : name)
         }
         if ["set a timer", "set timer", "start a timer", "start timer", "timer for"].contains(where: { lower.hasPrefix($0 + " ") }),
            let duration = timerSeconds(lower) { return .timer(duration) }
@@ -241,7 +282,9 @@ enum DeskCommand: Equatable {
         "music": "com.apple.Music", "photos": "com.apple.Photos", "messages": "com.apple.iChat",
         "calculator": "com.apple.calculator", "settings": "com.apple.systempreferences",
         "system settings": "com.apple.systempreferences", "shortcuts": "com.apple.shortcuts",
-        "chrome": "com.google.Chrome", "firefox": "org.mozilla.firefox", "code": "com.microsoft.VSCode",
+        "chrome": "com.google.Chrome", "google chrome": "com.google.Chrome", "firefox": "org.mozilla.firefox",
+        "jeevan": "app.opportunitydesk.voice", "jeevan desk": "app.opportunitydesk.voice", "code": "com.microsoft.VSCode",
+        "freefall": "ai.freefall.app",
         "visual studio code": "com.microsoft.VSCode", "rustdesk": "com.carriez.RustDesk"
     ]
 
