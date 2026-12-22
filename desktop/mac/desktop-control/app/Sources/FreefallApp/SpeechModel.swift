@@ -137,7 +137,7 @@ struct SpeechRecognitionSection: View {
                 }
                 ForEach(LocalSpeechModel.all) { row($0) }
             } else {
-                Text("On-device speech needs Python 3.12 or 3.13. Install Python 3.13, delete the .venv folder in the Freefall folder, then run: make app")
+                Text("On-device speech needs Python 3.12 or 3.13. Install Python 3.13, delete the .venv folder in the Orion folder, then run: make app")
                     .font(T.callout).foregroundStyle(P.ink2)
             }
         }

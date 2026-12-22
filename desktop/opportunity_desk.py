@@ -1,4 +1,4 @@
-"""Offline editor for Opportunity Desk Android handoff files."""
+"""Offline editor for Orion Android handoff files."""
 
 import json
 import os
@@ -24,7 +24,7 @@ def load_handoff(path):
         raise ValueError("The file exceeds 4 MB.")
     document = json.loads(data)
     if not isinstance(document, dict) or document.get("format") != "opportunity-desk" or document.get("version") != 1:
-        raise ValueError("Choose a version 1 Opportunity Desk handoff file.")
+        raise ValueError("Choose a version 1 Orion handoff file.")
     for key in ("opportunities", "goals", "sessions", "checkIns", "targets", "focus"):
         rows = document.get(key, [])
         if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
@@ -97,7 +97,7 @@ class Desk:
         self.document = None
         self.dirty = False
         self.editor = None
-        root.title("Opportunity Desk")
+        root.title("Orion")
         root.minsize(700, 500)
         root.protocol("WM_DELETE_WINDOW", self.close)
         toolbar = ttk.Frame(root, padding=12)
@@ -148,7 +148,7 @@ class Desk:
         instructions = (
             "1. Install and open RustDesk here and on your Android phone.\n\n"
             "2. On a Mac, grant Screen Recording and Accessibility to RustDesk when you’re ready.\n\n"
-            "3. In Opportunity Desk on your phone, go to Today → Remote laptop and enter the ID shown in RustDesk here.\n\n"
+            "3. In Orion on your phone, go to Today → Remote laptop and enter the ID shown in RustDesk here.\n\n"
             "4. Tap Connect in RustDesk and approve or authenticate the session in RustDesk."
         )
         ttk.Label(content, text=instructions, justify="left", wraplength=440).pack(anchor="w")
@@ -185,7 +185,7 @@ class Desk:
     def save(self):
         if self.document is None or not self.flush():
             return
-        path = filedialog.asksaveasfilename(defaultextension=".json", initialfile="opportunity-desk-edited.json",
+        path = filedialog.asksaveasfilename(defaultextension=".json", initialfile="orion-edited.json",
                                             filetypes=[("Handoff JSON", "*.json")])
         if not path:
             return

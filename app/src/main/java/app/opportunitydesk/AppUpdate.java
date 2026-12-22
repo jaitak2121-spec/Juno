@@ -10,8 +10,8 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 record AppUpdate(String version, String downloadUrl) {
-    private static final String REPO = "jaitak2121-spec/opportunity-desk";
-    private static final String ASSET = "Opportunity-Desk-Android.apk";
+    private static final String REPO = "jaitak2121-spec/Orion";
+    private static final String ASSET = "Orion-Android.apk";
     private static final Pattern VERSION = Pattern.compile("(?:0|[1-9][0-9]{0,8})(?:\\.(?:0|[1-9][0-9]{0,8})){2}");
 
     static AppUpdate check(String installed) throws IOException, JSONException {
@@ -21,7 +21,7 @@ record AppUpdate(String version, String downloadUrl) {
         connection.setReadTimeout(5000);
         connection.setInstanceFollowRedirects(false);
         connection.setRequestProperty("Accept", "application/vnd.github+json");
-        connection.setRequestProperty("User-Agent", "Opportunity-Desk-Android");
+        connection.setRequestProperty("User-Agent", "Orion-Android");
         try {
             if (connection.getResponseCode() != 200) throw new IOException("Release lookup unavailable");
             try (var input = connection.getInputStream()) {

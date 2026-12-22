@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Jeevan Desk</string>
+    <string name="app_name">Orion</string>
     <string name="update_available">Update available · %1$s</string>
     <string name="download_update">Download update</string>
     <string name="desk_settings">Desk settings</string>

@@ -47,7 +47,7 @@ final class Handoff {
         }
         JSONObject file = new JSONObject(new String(output.toByteArray(), StandardCharsets.UTF_8));
         if (!"opportunity-desk".equals(file.optString("format")) || file.optInt("version") != 1) {
-            throw new IOException("Choose a version 1 Opportunity Desk handoff file.");
+            throw new IOException("Choose a version 1 Orion handoff file.");
         }
         if (file.has("workLists")) {
             var lists = file.optJSONObject("workLists");

@@ -58,6 +58,15 @@ enum OwnerVoice {
     struct Guest: Codable {
         let name: String
         let embeddings: [[Double]]
+        var face: [Double]? = nil
+    }
+
+    static func recognizedName(voice: [Double], face: [Double], guests: [Guest]) -> String? {
+        // Require a unique match for each modality and agreement on the same person.
+        let voices = guests.indices.filter { matches(voice, profile: guests[$0].embeddings) }
+        let faces = guests.indices.filter { score(face, guests[$0].face ?? []) >= 0.5 }
+        guard voices.count == 1, voices == faces else { return nil }
+        return guests[voices[0]].name
     }
 
     static func guests() throws -> [Guest] {

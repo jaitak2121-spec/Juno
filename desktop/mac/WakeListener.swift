@@ -22,7 +22,7 @@ final class WakeListener {
     }
 
     nonisolated static func matches(_ text: String) -> Bool {
-        let name = #"(?:(?:g|gee|जी)[.\s-]*(?:one|1|वन)|jeevan|jivan|जीवन)"#
+        let name = #"(?:orion|oriyan|ओरियन|ओरायन|ओरिऑन)"#
         let bare = #"(?i)^\s*"# + name + #"[\s,.!?।]*$"#
         let greeting = #"(?i)(?<![\p{L}\p{N}])(?:hey|he|हे)[,\s]+"# + name + #"(?![\p{L}\p{N}])"#
         return text.range(of: bare, options: .regularExpression) != nil ||
@@ -30,7 +30,7 @@ final class WakeListener {
     }
 
     nonisolated static func interruptMatches(_ text: String) -> Bool {
-        text.range(of: #"(?i)^\s*(?:jeevan|jivan|जीवन|wait)[\s,.!?।]*$"#, options: .regularExpression) != nil
+        text.range(of: #"(?i)^\s*(?:orion|oriyan|ओरियन|ओरायन|ओरिऑन|wait)[\s,.!?।]*$"#, options: .regularExpression) != nil
     }
 
     private static func matches(_ transcript: SFTranscription) -> Bool {
@@ -78,7 +78,7 @@ final class WakeListener {
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.requiresOnDeviceRecognition = true
         request.shouldReportPartialResults = true
-        request.contextualStrings = interruptOnly ? ["Jeevan", "Wait"] : ["Jeevan", "G One", "Hey G One", "Hey Jeevan"]
+        request.contextualStrings = interruptOnly ? ["Orion", "Wait"] : ["Orion", "Hey Orion", "ओरियन", "ओरायन"]
         let id = UUID()
         self.recognizer = recognizer
         self.request = request
@@ -92,7 +92,7 @@ final class WakeListener {
             restart(after: 5)
             return
         }
-        onStatus("Waiting for “Jeevan” · on device")
+        onStatus("Waiting for “Orion” · on device")
         task = recognizer.recognitionTask(with: request) { [weak self] result, error in
             DispatchQueue.main.async {
                 guard let self, self.listeningID == id else { return }

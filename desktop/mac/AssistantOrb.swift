@@ -184,7 +184,7 @@ final class AssistantVoiceIndicator {
         label.frame = NSRect(x: 53, y: 14, width: 95, height: 20)
         label.font = .systemFont(ofSize: 14, weight: .semibold)
         label.lineBreakMode = .byTruncatingTail
-        label.setAccessibilityLabel("Jeevan voice status")
+        label.setAccessibilityLabel("Orion voice status")
         surface.addSubview(orb)
         surface.addSubview(label)
         panel.contentView = surface

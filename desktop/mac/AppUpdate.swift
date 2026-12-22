@@ -3,14 +3,14 @@ import Foundation
 struct AppUpdate: Equatable {
     let version: String
     let downloadURL: URL
-    private static let repo = "jaitak2121-spec/opportunity-desk"
-    private static let assetName = "Opportunity-Desk-Mac.zip"
+    private static let repo = "jaitak2121-spec/Orion"
+    private static let assetName = "Orion-Mac.zip"
 
     static func check(installed: String) async throws -> AppUpdate? {
         let endpoint = URL(string: "https://api.github.com/repos/\(repo)/releases/latest")!
         var request = URLRequest(url: endpoint, timeoutInterval: 8)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        request.setValue("Opportunity-Desk-Mac", forHTTPHeaderField: "User-Agent")
+        request.setValue("Orion-Mac", forHTTPHeaderField: "User-Agent")
         let (data, response) = try await URLSession.shared.data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200, data.count <= 256 * 1024 else {
             throw URLError(.badServerResponse)

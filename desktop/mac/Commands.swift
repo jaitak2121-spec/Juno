@@ -9,7 +9,7 @@ enum DeskCommand: Equatable {
     case completeTask(String), confirmTaskCompletion, undoTaskCompletion
     case pressButton(String), confirmButtonPress
     case scheduledJobs
-    case playDhun(String), browserSearch(String), quietMode(Bool), scroll(up: Bool, inJeevan: Bool)
+    case playDhun(String), browserSearch(String), quietMode(Bool), scroll(up: Bool, inOrion: Bool)
 
     var availableToGuest: Bool {
         switch self {
@@ -22,8 +22,8 @@ enum DeskCommand: Equatable {
 
     static func withoutGreeting(_ words: String) -> String {
         words.trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: #"(?i)^hey[, ]+(?:bro|(?:g|gee)[. -]*(?:one|1)|jeevan|jivan|जीवन)(?:[,.:!? ]+|$)"#, with: "", options: .regularExpression)
-            .replacingOccurrences(of: #"(?i)^(?:jeevan|jivan|जीवन)(?:[,.:!?]\s*|\s+(?=(?:open|launch|click|press)\b))"#,
+            .replacingOccurrences(of: #"(?i)^(?:hey|हे)[, ]+(?:bro|orion|oriyan|ओरियन|ओरायन|ओरिऑन)(?:[,.:!? ]+|$)"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"(?i)^(?:orion|oriyan|ओरियन|ओरायन|ओरिऑन)(?:[,.:!?]\s*|\s+)"#,
                                   with: "", options: .regularExpression)
     }
 
@@ -117,7 +117,7 @@ enum DeskCommand: Equatable {
         }
         switch lower {
         case "stop", "stop listening", "go to sleep", "goodbye", "good bye", "bye", "end voice session": return .stop
-        case "", "g one", "gee one", "jeevan", "jivan", "जीवन": return .ready
+        case "", "ओरायन", "ओरिऑन", "orion", "oriyan", "ओरियन": return .ready
         case "help", "what can you do", "show commands": return .help
         case "what time is it", "tell me the time", "time": return .time
         case "what is today", "what's the date", "what is the date", "date": return .date
@@ -142,10 +142,10 @@ enum DeskCommand: Equatable {
         case "review plan", "show plan draft": return .reviewPlan
         case "quiet mode", "turn on quiet mode", "mute replies", "stop speaking": return .quietMode(true)
         case "exit quiet mode", "turn off quiet mode", "unmute replies", "speak again": return .quietMode(false)
-        case "scroll up", "page up", "scroll up in this app": return .scroll(up: true, inJeevan: false)
-        case "scroll down", "page down", "scroll down in this app": return .scroll(up: false, inJeevan: false)
-        case "scroll up in jeevan": return .scroll(up: true, inJeevan: true)
-        case "scroll down in jeevan": return .scroll(up: false, inJeevan: true)
+        case "scroll up", "page up", "scroll up in this app": return .scroll(up: true, inOrion: false)
+        case "scroll down", "page down", "scroll down in this app": return .scroll(up: false, inOrion: false)
+        case "scroll up in orion": return .scroll(up: true, inOrion: true)
+        case "scroll down in orion": return .scroll(up: false, inOrion: true)
         case "quick controls", "open quick controls", "show quick controls": return .quickControls
         case "desktop voice control", "open desktop voice control", "start desktop voice control":
             return .openApp("freefall")
@@ -283,7 +283,7 @@ enum DeskCommand: Equatable {
         "calculator": "com.apple.calculator", "settings": "com.apple.systempreferences",
         "system settings": "com.apple.systempreferences", "shortcuts": "com.apple.shortcuts",
         "chrome": "com.google.Chrome", "google chrome": "com.google.Chrome", "firefox": "org.mozilla.firefox",
-        "jeevan": "app.opportunitydesk.voice", "jeevan desk": "app.opportunitydesk.voice", "code": "com.microsoft.VSCode",
+        "orion": "app.opportunitydesk.voice", "orion desktop": "app.opportunitydesk.voice", "code": "com.microsoft.VSCode",
         "freefall": "ai.freefall.app",
         "visual studio code": "com.microsoft.VSCode", "rustdesk": "com.carriez.RustDesk"
     ]
@@ -296,7 +296,7 @@ enum DeskCommand: Equatable {
     }
 
     static func isVoiceURL(_ url: URL) -> Bool {
-        url.scheme == "opportunitydesk-mac" && url.host == "listen"
+        (url.scheme == "orion-mac" || url.scheme == "opportunitydesk-mac") && url.host == "listen"
             && (url.path.isEmpty || url.path == "/") && url.query == nil && url.fragment == nil && url.user == nil
     }
 

@@ -114,7 +114,7 @@ record PrivateSync(String host, int port, byte[] fingerprint, String token) {
             job.put("kind", "open-app");
             job.put("app", app);
             if (!request("/sync", null).optBoolean("desktopJobs")) {
-                throw new IOException("Update Jeevan Desk on the Mac before sending app commands.");
+                throw new IOException("Update Orion on the Mac before sending app commands.");
             }
         }
         var response = request("/plan-jobs", job);
@@ -138,7 +138,7 @@ record PrivateSync(String host, int port, byte[] fingerprint, String token) {
             }
 
             @Override public void checkServerTrusted(X509Certificate[] chain, String type) throws CertificateException {
-                if (chain == null || chain.length == 0) throw new CertificateException("Missing Jeevan certificate.");
+                if (chain == null || chain.length == 0) throw new CertificateException("Missing Orion certificate.");
                 chain[0].checkValidity();
                 try {
                     var digest = MessageDigest.getInstance("SHA-256").digest(chain[0].getEncoded());
@@ -169,7 +169,7 @@ record PrivateSync(String host, int port, byte[] fingerprint, String token) {
                 connection.setRequestProperty("Content-Type", "application/json");
                 try (var output = connection.getOutputStream()) { output.write(bytes); }
             }
-            if (connection.getResponseCode() != 200) throw new IOException("Could not reach your Jeevan account.");
+            if (connection.getResponseCode() != 200) throw new IOException("Could not reach your Orion account.");
             try (var input = connection.getInputStream()) { return Handoff.read(input); }
         } finally {
             connection.disconnect();

@@ -35,8 +35,8 @@ public final class PlannerSmoke {
         check(!AssistantCommand.research("Remember this: research COSMOTHON"), "note stays local");
         check(AssistantCommand.parse("Plan my week").kind() == AssistantCommand.Kind.WEEK, "weekly plan request");
         check(AssistantCommand.parse("Hey, bro, what should I do today?").kind() == AssistantCommand.Kind.TODAY, "daily plan request");
-        check(AssistantCommand.parse("Hey G One, what should I do today?").kind() == AssistantCommand.Kind.TODAY, "G One command prefix");
-        check(CasualHindi.command("Hey Gee One, आज क्या करना है?").equals("plan my day"), "G One Hindi command prefix");
+        check(AssistantCommand.parse("Hey Orion, what should I do today?").kind() == AssistantCommand.Kind.TODAY, "Orion command prefix");
+        check(CasualHindi.command("Hey Orion, आज क्या करना है?").equals("plan my day"), "Orion Hindi command prefix");
         check(AssistantCommand.goalText("Hey, bro, set a goal to publish my portfolio").equals("publish my portfolio"), "voice goal draft");
         check(CasualHindi.command("Hey, bro, आज क्या करना है भाई?").equals("plan my day"), "casual Hindi day");
         check(CasualHindi.command("अच्छा, week ka plan batao").equals("plan my week"), "casual Hinglish week");
