@@ -2546,14 +2546,17 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
             alert.messageText = OwnerVoice.enabled ? "Owner voice matching is on" : "Enroll your voice on this Mac"
         }
         alert.informativeText = OwnerVoice.installed
-            ? "Record three sentences and verify the new profile with one more phrase. Only voice embeddings stay on this Mac. Voice matching can make mistakes and can be fooled by recordings."
+            ? "Record three sentences and verify the new profile with one more phrase. Then you can add your face. Matching data stays on this Mac. Voice matching can make mistakes and can be fooled by recordings."
             : "Run Install Voice Matching from the Mac download first. It installs the local model and runtime."
         alert.addButton(withTitle: OwnerVoice.installed ? "Enroll voice" : "Close")
         alert.addButton(withTitle: "Cancel")
         if OwnerVoice.installed || OwnerVoice.enabled || OwnerVoice.hasGuestProfiles {
             alert.addButton(withTitle: "People")
         }
-        if OwnerVoice.enabled { alert.addButton(withTitle: "Remove voice profile") }
+        if OwnerVoice.enabled {
+            alert.addButton(withTitle: "Remove voice and face")
+            alert.addButton(withTitle: "Add or update my face")
+        }
         let result = alert.runModal()
         if result == .alertFirstButtonReturn, OwnerVoice.installed {
             requireOwner("enroll a voice profile") {
@@ -2563,9 +2566,41 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
             showGuestVoices()
         } else if result.rawValue == NSApplication.ModalResponse.alertThirdButtonReturn.rawValue + 1, OwnerVoice.enabled {
             requireOwner("remove the voice profile") {
-                do { try OwnerVoice.remove(); self.setReply("Voice profile removed.") }
+                do { try OwnerVoice.remove(); self.setReply("Owner face and voice removed.") }
                 catch { self.setReply("The voice profile couldn’t be removed.") }
             }
+        } else if result.rawValue == NSApplication.ModalResponse.alertThirdButtonReturn.rawValue + 2, OwnerVoice.enabled {
+            requireOwner("update your face profile") { self.enrollOwnerFace() }
+        }
+    }
+
+    private func enrollOwnerFace() {
+        guard let profile = try? OwnerVoice.owner(), verification == nil else { return }
+        let name = settings.string(forKey: "preferredName") ?? ""
+        let alert = NSAlert()
+        alert.messageText = "Add your face to your owner voice?"
+        alert.informativeText = "Look at the camera alone. Orion will save a local face template for greetings and discard the image. This does not unlock your Mac."
+        alert.addButton(withTitle: "Skip")
+        alert.addButton(withTitle: "Capture my face")
+        guard alert.runModal() == .alertSecondButtonReturn else { scheduleWake(); return }
+        let id = UUID()
+        verification = id
+        wakeListener.disarm()
+        setReply("Checking one face on this Mac…")
+        Task {
+            defer { if verification == id { verification = nil; scheduleWake() } }
+            let face = await FaceSample.read()
+            guard verification == id else { return }
+            guard let face, let guests = try? OwnerVoice.guests(),
+                  !guests.contains(where: { OwnerVoice.score(face, $0.face ?? []) >= 0.5 }),
+                  (try? OwnerVoice.load()) == profile.embeddings else {
+                setReply("Face not saved. Check camera permission and lighting, then retry Add or update my face with only your face visible.")
+                return
+            }
+            do {
+                try OwnerVoice.store(profile.embeddings, name: name.isEmpty ? "friend" : name, face: face)
+                setReply("Owner voice and face saved. Say Orion, then ask Do you recognize me?")
+            } catch { setReply("Face could not be saved. Your voice is still enrolled.") }
         }
     }
 
@@ -2650,6 +2685,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
                         try OwnerVoice.store(enrolled)
                         settings.set(false, forKey: "anyVoiceEnabled")
                         setReply("Your new voice profile matched the test phrase and is now active.")
+                        enrollOwnerFace()
                     } catch { setReply("The new voice profile couldn’t be saved.") }
                     return
                 }
@@ -2680,7 +2716,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
                         wakeListener.disarm()
                         defer { verification = nil; scheduleWake() }
                         guard let face = await FaceSample.read(), verification == token, !active,
-                              !existing.contains(where: { OwnerVoice.score(face, $0.face ?? []) >= 0.5 }) else {
+                              !(try OwnerVoice.people()).contains(where: { OwnerVoice.score(face, $0.face ?? []) >= 0.5 }) else {
                             setReply("Nothing saved. Check camera access, model installation and lighting. Only one new face should be visible."); return
                         }
                         try OwnerVoice.storeGuests(existing + [.init(name: guest, embeddings: enrolled, face: face)])
@@ -2709,7 +2745,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
             }
             let phrase = DeskCommand.withoutGreeting(words).lowercased().trimmingCharacters(in: .punctuationCharacters)
             if ["do you recognize me", "do you recognise me", "recognize me", "who am i", "mujhe pehchano", "मुझे पहचानो"].contains(phrase) {
-                guard speaker == .guest, let sample else { say("I couldn’t match a registered person by voice."); return }
+                guard speaker != .unknown, let sample else { say("I couldn’t match a registered person by voice."); return }
                 let prompt = NSAlert()
                 prompt.messageText = "Check your face on this Mac?"
                 prompt.informativeText = "Look at the camera with only your face visible. The image is discarded."
@@ -2721,7 +2757,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
                 let face = await FaceSample.read()
                 guard verification == id, canContinueVoice else { return }
                 verification = nil
-                guard let face, let people = try? OwnerVoice.guests(),
+                guard let face, let people = try? OwnerVoice.people(),
                       let name = OwnerVoice.recognizedName(voice: sample, face: face, guests: people) else {
                     say("I couldn’t match both face and voice."); return
                 }

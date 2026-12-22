@@ -43,13 +43,25 @@ enum OwnerVoice {
     static var installed: Bool { manager.isExecutableFile(atPath: python.path) && manager.fileExists(atPath: model.path) }
 
     static func load() throws -> [[Double]] {
-        try JSONDecoder().decode([[Double]].self, from: Data(contentsOf: profileURL))
+        try owner().embeddings
     }
 
-    static func store(_ embeddings: [[Double]]) throws {
+    static func owner() throws -> Guest {
+        let data = try Data(contentsOf: profileURL)
+        if let profile = try? JSONDecoder().decode(Guest.self, from: data) { return profile }
+        return Guest(name: "", embeddings: try JSONDecoder().decode([[Double]].self, from: data))
+    }
+
+    static func people() throws -> [Guest] {
+        let others = try guests()
+        return enabled ? [try owner()] + others : others
+    }
+
+    static func store(_ embeddings: [[Double]], name: String = "", face: [Double]? = nil) throws {
         try manager.createDirectory(at: directory, withIntermediateDirectories: true,
                                     attributes: [.posixPermissions: 0o700])
-        try JSONEncoder().encode(embeddings).write(to: profileURL, options: .atomic)
+        let data = try JSONEncoder().encode(Guest(name: name, embeddings: embeddings, face: face))
+        try data.write(to: profileURL, options: .atomic)
         try manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: profileURL.path)
     }
 
