@@ -3420,8 +3420,9 @@ public final class MainActivity extends Activity {
                     return;
                 }
                 String phrase = AssistantCommand.normalized(prompt);
-                if (phrase.matches("let['’]?s chat|baat karte hain|end chat|stop chatting")) {
-                    setChat(phrase.startsWith("let") || phrase.startsWith("baat"), spoken);
+                if (phrase.matches("let['’]?s chat|baat karte hain|बात करते हैं|end chat|stop chatting")) {
+                    boolean hindiChat = phrase.startsWith("baat") || phrase.startsWith("बात");
+                    setChat(phrase.startsWith("let") || hindiChat, spoken, hindiChat);
                     return;
                 }
             }
@@ -3806,13 +3807,16 @@ public final class MainActivity extends Activity {
             }
         }
 
-        void setChat(boolean enabled, boolean spoken) {
+        void setChat(boolean enabled, boolean spoken) { setChat(enabled, spoken, false); }
+
+        void setChat(boolean enabled, boolean spoken, boolean hindi) {
             if (researching) return;
             chat = enabled;
             conversation.clear();
             chatButton.setText(chat ? "End chat" : "Start chat");
             turn(new AssistantReply(chat
-                ? "Chat messages go to Gemini. Saved plans and notes stay in Jeevan."
+                ? (hindi ? "हाँ, बोलो। चैट के मैसेज जेमिनी को जाते हैं। तुम्हारे सेव किए हुए प्लान और नोट्स यहीं रहते हैं।"
+                         : "Chat messages go to Gemini. Saved plans and notes stay in Jeevan.")
                 : "Chat ended. You can still ask me about your plans.", null, null), spoken);
         }
 

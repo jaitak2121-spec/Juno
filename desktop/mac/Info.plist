@@ -6,8 +6,8 @@
     <key>CFBundleIdentifier</key><string>app.opportunitydesk.voice</string>
     <key>CFBundleExecutable</key><string>DeskAssistant</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>0.10.23</string>
-    <key>CFBundleVersion</key><string>50</string>
+    <key>CFBundleShortVersionString</key><string>0.10.24</string>
+    <key>CFBundleVersion</key><string>51</string>
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSMicrophoneUsageDescription</key><string>G One uses the microphone for voice commands and, when enabled, to detect the wake phrase while the app is open.</string>

@@ -8,6 +8,7 @@ import java.util.Locale;
 
 final class VoiceOutput {
     private final Activity activity;
+    private final LocalVoice local;
     private TextToSpeech engine;
     private boolean initialized;
     private boolean ready;
@@ -17,6 +18,7 @@ final class VoiceOutput {
 
     VoiceOutput(Activity activity) {
         this.activity = activity;
+        local = new LocalVoice(activity);
     }
 
     void speak(String text) {
@@ -26,7 +28,7 @@ final class VoiceOutput {
     void speak(String text, Runnable onComplete) {
         stop();
         completed = onComplete;
-        say(text);
+        local.speak(text, () -> finish(null), () -> say(text));
     }
 
     private void say(String text) {
@@ -79,6 +81,7 @@ final class VoiceOutput {
     }
 
     void stop() {
+        local.stop();
         waiting = null;
         completed = null;
         utterance = null;
@@ -86,6 +89,7 @@ final class VoiceOutput {
     }
 
     void close() {
+        local.close();
         stop();
         if (engine != null) engine.shutdown();
         engine = null;

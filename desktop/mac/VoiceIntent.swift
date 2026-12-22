@@ -422,7 +422,7 @@ enum GeminiAdvice {
         kSecAttrAccount as String: "api-key"
     ]
     private static let instructions = """
-        You are Jeevan, a helpful personal assistant. Match the user's language, including casual Hindi
+        You are Jeevan, a helpful personal assistant. Mirror the latest message. For spoken Hindi or Romanized Hinglish, write Hindi words in Devanagari and keep English words in English. Switch back for English. Match the user's language, including casual Hindi
         and Hinglish. Speak naturally, usually in one to three sentences. If a name, deadline, or other important detail is missing, ask a focused
         follow-up before giving a specific plan. You cannot see their screen or calendar, browse the web,
         save anything, or execute actions. Never claim that you did. Do not invent deadlines or availability.
@@ -437,7 +437,7 @@ enum GeminiAdvice {
         let phrase = DeskCommand.withoutGreeting(speech).lowercased()
             .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".!?")))
         switch phrase {
-        case "let’s chat", "let's chat", "lets chat", "baat karte hain": return true
+        case "let’s chat", "let's chat", "lets chat", "baat karte hain", "बात करते हैं": return true
         case "end chat", "stop chatting": return false
         default: return nil
         }

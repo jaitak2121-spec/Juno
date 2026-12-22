@@ -61,10 +61,13 @@ public enum Speech {
 public final class SystemSpeech: SpeechEngine {
     public let name = "system"
     let synth = AVSpeechSynthesizer()
+    private let bilingual = BilingualVoice()
+    private let automatic: Bool
     let voice: AVSpeechSynthesisVoice?
     let rate: Float
 
     public init(voice: String? = nil, rate: Double = 0.5) {
+        automatic = voice == nil || voice == "heart-beta" || voice == "com.apple.voice.Tara"
         self.voice = voice.flatMap { AVSpeechSynthesisVoice(identifier: $0) }
         // AVSpeechUtterance's own scale: 0...1, default 0.5.
         let lo = Double(AVSpeechUtteranceMinimumSpeechRate), hi = Double(AVSpeechUtteranceMaximumSpeechRate)
@@ -83,14 +86,16 @@ public final class SystemSpeech: SpeechEngine {
 
     public func speak(_ text: String) {
         guard let u = utterance(text) else { return }
-        synth.speak(u)  // queued after anything still speaking
+        if automatic && BilingualVoice.installed {
+            bilingual.speak(text) { [weak self] ok in if !ok { self?.synth.speak(u) } }
+        } else { synth.speak(u) }
     }
 
-    public func stop() { synth.stopSpeaking(at: .immediate) }
+    public func stop() { bilingual.stop(); synth.stopSpeaking(at: .immediate) }
 
     /// Installed voices for the Settings picker: (identifier, "Name (language)").
     public static var voices: [(id: String, name: String)] {
-        AVSpeechSynthesisVoice.speechVoices()
+        [("heart-beta", "Heart + Beta · Automatic")] + AVSpeechSynthesisVoice.speechVoices()
             .sorted { ($0.language, $0.name) < ($1.language, $1.name) }
             .map { ($0.identifier, "\($0.name) (\($0.language))") }
     }

@@ -24,3 +24,11 @@ for file in encoder_model.ort decoder_model_merged.ort tokens.txt LICENSE; do
 done
 mv "$tmp/speaker.onnx" "$destination/assets/speaker.onnx"
 mv "$tmp/sherpa.aar" "$destination/sherpa.aar"
+
+fetch tts-models/kokoro-int8-multi-lang-v1_0.tar.bz2 kokoro.tar.bz2 \
+    72c347230107ef8a31098ec4d468a605244beef5f1ed00db97efa13518800653
+tar -xjf "$tmp/kokoro.tar.bz2" -C "$tmp"
+mkdir -p "$destination/assets/kokoro"
+for file in model.int8.onnx tokens.txt voices.bin LICENSE espeak-ng-data; do
+    cp -R "$tmp/kokoro-int8-multi-lang-v1_0/$file" "$destination/assets/kokoro/"
+done

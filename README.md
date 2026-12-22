@@ -8,6 +8,14 @@ Voice control for your Mac and a planner for your Mac and Android. Say **“Jeev
 - [Mac voice assistant ZIP](https://github.com/jaitak2121-spec/opportunity-desk/releases/latest/download/Opportunity-Desk-Mac.zip) · macOS 13 or later. Wake-phrase setup needs an Apple silicon Mac that offers Vocal Shortcuts.
 - [Desktop companion ZIP](https://github.com/jaitak2121-spec/opportunity-desk/releases/latest/download/Opportunity-Desk-Desktop.zip) · Python 3.9+ with Tkinter. On macOS, extract the ZIP and open **Open Opportunity Desk.command**. You can also run `python3 opportunity_desk.py` from the extracted folder.
 
+## Local bilingual voices
+
+Jeevan uses [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) Heart for English and Beta for Hindi. It chooses a voice from the reply text. Common Romanized Hindi phrases are converted to Devanagari for speech only. Mixed replies can change voices at clause boundaries. Try “Let's chat” or “Baat karte hain”. Speech recognition still uses the language in Voice setup. Gemini chat has separate network and quota requirements.
+
+- Mac users can run `sh desktop/mac/install-bilingual-voices.command` once from this checkout with Python 3.13. The installer downloads verified models from [Kokoro ONNX](https://github.com/thewh1teagle/kokoro-onnx/releases/tag/model-files-v1.0) to the user’s Application Support folder. Desktop Control offers **Heart + Beta · Automatic** under the local voice picker.
+- The Android build bundles [Sherpa ONNX’s multilingual Kokoro v1.0 pack](https://github.com/k2-fsa/sherpa-onnx/releases/tag/tts-models). Leave room for the APK and extracted model files. The first reply may take longer while it loads. If the local engine fails to start, Jeevan tries an installed offline voice.
+- The models generate speech locally. Audio previews and model weights are excluded from Git.
+
 ## Use it
 
 Jeevan's Aurora theme uses a graphite-and-violet Mac workspace, a matching Android palette, and animated voice halos that change with listening, thinking, and speaking. Motion follows the system's reduced-motion setting. The native design takes cues from [BoardUI](https://boardui.com/) for the schedule and grouped workspace, [Kobra](https://kobra.systems/) for compact agent controls, and [beUI](https://beui.dev/) and [Transitions](https://transitions.dev/) for state-driven motion. [Bencho](https://bencho.dev/) and [Evil Charts](https://evilcharts.com/) are references for interactive planning and progress displays.

@@ -55,6 +55,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
     private let settings: UserDefaults
     private let audio = AVAudioEngine()
     private let speaker = AVSpeechSynthesizer()
+    private let bilingual = BilingualVoice()
     private var utteranceID: ObjectIdentifier?
     private let events = EKEventStore()
     private let accountHost = PrivateSyncHost()
@@ -1144,7 +1145,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         if geminiChat, !active { window?.makeFirstResponder(desktopCommandField) }
     }
 
-    private func setGeminiChat(_ enable: Bool, aloud: Bool) {
+    private func setGeminiChat(_ enable: Bool, aloud: Bool, hindi: Bool = false) {
         let respond: (String) -> Void = aloud ? say : setReply
         guard !enable || GeminiAdvice.key() != nil else {
             respond("Open Gemini setup to connect your API key.")
@@ -1155,6 +1156,10 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         geminiChat = enable
         geminiConversation.removeAll()
         refreshGeminiChatButton()
+        if enable && hindi {
+            respond("हाँ, बोलो। चैट के मैसेज जेमिनी को जाते हैं। तुम्हारे सेव किए हुए प्लान और नोट्स यहीं रहते हैं।")
+            return
+        }
         respond(enable ? "I’m listening. Chat messages go to Gemini. Your saved plans and notes stay here."
                        : "Chat ended. I’m still here for your plans and tasks.")
     }
@@ -2708,6 +2713,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         wake?.cancel()
         wake = nil
         utteranceID = nil
+        bilingual.stop()
         speaker.stopSpeaking(at: .immediate)
         let review = NSAlert()
         review.messageText = "Approve this voice command?"
@@ -2939,6 +2945,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         stopCapture()
         interruptListener.disarm()
         utteranceID = nil
+        bilingual.stop()
         speaker.stopSpeaking(at: .immediate)
         setListenButton(active: false)
         setPhase(.standby, message)
@@ -3122,7 +3129,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
             else if let projectLink, projectLink.1 > now { context = .projectLink }
             else { context = .none }
             if context == .none, let enable = GeminiAdvice.chatToggle(words) {
-                setGeminiChat(enable, aloud: true)
+                setGeminiChat(enable, aloud: true, hindi: words.lowercased().contains("baat") || words.contains("बात"))
                 return
             }
             if context == .none, !geminiChat, GeminiAdvice.brainstorming(words) { askGemini(words); return }
@@ -3293,6 +3300,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         setReply(message)
         if quietMode {
             utteranceID = nil
+            bilingual.stop()
             speaker.stopSpeaking(at: .immediate)
             if screenCaptureAfterReply {
                 screenCaptureAfterReply = false
@@ -3307,14 +3315,23 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         let line = AVSpeechUtterance(string: message)
         let hindi = message.range(of: #"\p{Devanagari}"#, options: .regularExpression) != nil
         let selected = settings.string(forKey: "speechLanguage") ?? "en-IN"
-        line.voice = (!hindi && selected == "en-IN" ? AVSpeechSynthesisVoice(identifier: "com.apple.voice.Tara") : nil)
-            ?? AVSpeechSynthesisVoice(language: hindi ? "hi-IN" : selected == "hi-IN" ? "en-IN" : selected)
+        line.voice = AVSpeechSynthesisVoice(language: hindi ? "hi-IN" : selected == "hi-IN" ? "en-IN" : selected)
             ?? AVSpeechSynthesisVoice(language: "en-US")
         utteranceID = ObjectIdentifier(line)
+        bilingual.stop()
         if speaker.isSpeaking { speaker.stopSpeaking(at: .immediate) }
         canInterruptReply = active && !voiceTest && !requestingPermission &&
             message.range(of: #"(?i)\b(?:jeevan|jivan|wait)\b|जीवन"#, options: .regularExpression) == nil
-        speaker.speak(line)
+        guard BilingualVoice.installed else { speaker.speak(line); return }
+        setPhase(.thinking, "Preparing voice on this Mac")
+        bilingual.speak(message, started: { [weak self] in
+            guard let self else { return }
+            self.speechSynthesizer(self.speaker, didStart: line)
+        }, done: { [weak self] ok in
+            guard let self, self.utteranceID == ObjectIdentifier(line) else { return }
+            if ok { self.speechSynthesizer(self.speaker, didFinish: line) }
+            else { self.speaker.speak(line) }
+        })
     }
 
     private var canInterruptReply = false
@@ -3325,6 +3342,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         canInterruptReply = false
         utteranceID = nil
         screenCaptureAfterReply = false
+        bilingual.stop()
         speaker.stopSpeaking(at: .immediate)
         beginTurn()
     }
