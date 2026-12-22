@@ -169,6 +169,8 @@ The ZIP is locally signed and has no Apple Developer ID notarization. If macOS b
 
 ## Away Mode over mobile data
 
+On the paired Android phone, open **Remote laptop → Check Mac connection** to check the saved connection, app job availability and reported power status. This check does not send a job or change your route. AVNC screen sharing has separate permissions.
+
 1. Leave the Mac plugged in with its lid open. Connect Tailscale on both devices. In the Mac menu bar click the Juno waveform → **Away Mode** → **Turn on Away Mode**. Optionally select **Start Juno at login**. Wait for **ready** and note the IPv4 address.
 2. On a paired phone open **Desk settings → Remote laptop**, enter that 100.x address and tap **Use Away Mode / check Mac**. The existing certificate pin and token verify the host. If unpaired, use Private account sync first. The Mac listens only on the Tailscale address while Away Mode is on.
 3. Turn off phone Wi-Fi. Use **Send a Mac job** for a plan brief or to open Calculator, Calendar, Notes or Reminders. Use **View Mac jobs** to read results. **Control Mac** uses AVNC and requires Screen Sharing separately.

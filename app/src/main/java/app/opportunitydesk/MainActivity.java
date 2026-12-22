@@ -2501,6 +2501,36 @@ public final class MainActivity extends Activity {
         return new PrivateSync(ip, original.port(), original.fingerprint(), original.token());
     }
 
+    // Probe the saved, certificate-pinned route without changing it or submitting a job.
+    private void checkMacService() {
+        int generation = accountGeneration;
+        Toast.makeText(this, "Checking Juno on your Mac…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            String result;
+            try {
+                var host = pairedHost();
+                var state = host.request(null);
+                String route = state.optBoolean("away") ? "Away Mode" : "Local network";
+                String power = state.optString("power", "");
+                int battery = state.optInt("battery", -1);
+                if (battery >= 0 && battery <= 100) power += " " + battery + "%";
+                String jobs = state.optBoolean("desktopJobs")
+                    ? "The Mac accepts app jobs. Check Mac jobs for each result."
+                    : "Sync is available. Opening Mac apps is unavailable.";
+                result = route + " · connected" + (power.isBlank() ? "" : " · " + power.trim()) + "\n" + jobs;
+            } catch (Exception error) {
+                result = "Couldn’t verify the Mac connection. Check the network and pairing. For Away Mode, check Tailscale on both devices. On the Mac, open Juno and leave it running with the dashboard closed. The wake listener alone cannot receive phone jobs.";
+            }
+            String report = result;
+            runOnUiThread(() -> {
+                if (generation != accountGeneration || isDestroyed() || isFinishing()) return;
+                new AlertDialog.Builder(this).setTitle("Mac connection").setMessage(report)
+                    .setPositiveButton("Done", null)
+                    .setNeutralButton("Check again", (dialog, which) -> checkMacService()).show();
+            });
+        }, "juno-mac-status").start();
+    }
+
     private void checkAway(String ip) {
         int generation = accountGeneration;
         Toast.makeText(this, "Checking paired Mac…", Toast.LENGTH_SHORT).show();
@@ -2509,6 +2539,7 @@ public final class MainActivity extends Activity {
                 var host = awayRoute(PrivateSync.parse(ResearchClient.loadSecret(this, PrivateSync.SECRET)), ip);
                 var result = host.request(null);
                 if (!result.optBoolean("away")) throw new java.io.IOException();
+                boolean supportsJobs = result.optBoolean("desktopJobs");
                 String power = result.optString("power", "") + (result.has("battery") && !result.isNull("battery")
                     ? " · " + result.optInt("battery") + "%" : "");
                 runOnUiThread(() -> {
@@ -2518,7 +2549,7 @@ public final class MainActivity extends Activity {
                     getPreferences(MODE_PRIVATE).edit().putString("remoteMacTailscaleAddress", ip).apply();
                     accountStatus = "Connected through Tailscale";
                     syncAccount();
-                    handoffMessage("Away Mode connected · " + power + "\nYou can now send Mac jobs.");
+                    handoffMessage("Away Mode connected · " + power + (supportsJobs ? "\nYou can now send Mac jobs." : "\nSync available. Mac app jobs unavailable."));
                 });
             } catch (Exception ex) {
                 runOnUiThread(() -> {
@@ -4519,6 +4550,10 @@ public final class MainActivity extends Activity {
         String away = sync.getString("awayHost", "");
         addText(content, away.isEmpty() ? "Enable Away Mode on your Mac first. Enter its Tailscale IPv4 above to use your existing pairing over mobile data." :
             "Tailscale · " + away + " · " + accountStatus, 15, MUTED, false);
+        if (sync.contains("privateSyncToken")) {
+            addButton(content, "Check Mac connection", false, this::checkMacService);
+        }
+        addText(content, "For phone jobs after a restart, enable Start Juno at login in the Mac’s Away Mode menu. Close the dashboard instead of quitting Juno.", 14, MUTED, false);
         addButton(content, "Use Away Mode / check Mac", false, () -> {
             String ip = value(address);
             if (!isTailscaleMacAddress(ip) || ip.endsWith(".ts.net")) {
