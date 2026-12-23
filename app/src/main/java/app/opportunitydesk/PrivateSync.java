@@ -156,7 +156,7 @@ record PrivateSync(String host, int port, byte[] fingerprint, String token) {
         // The pairing code binds this literal private address to one exact certificate.
         connection.setHostnameVerifier((name, session) -> host.equals(name));
         connection.setInstanceFollowRedirects(false);
-        connection.setConnectTimeout(4_000);
+        connection.setConnectTimeout(host.startsWith("100.") ? 9_000 : 4_000);
         connection.setReadTimeout(8_000);
         connection.setRequestProperty("Authorization", "Bearer " + token);
         try {

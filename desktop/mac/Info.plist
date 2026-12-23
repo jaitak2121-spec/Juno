@@ -6,8 +6,8 @@
     <key>CFBundleIdentifier</key><string>app.opportunitydesk.voice</string>
     <key>CFBundleExecutable</key><string>DeskAssistant</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>0.12.1</string>
-    <key>CFBundleVersion</key><string>54</string>
+    <key>CFBundleShortVersionString</key><string>0.12.2</string>
+    <key>CFBundleVersion</key><string>55</string>
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSCameraUsageDescription</key><string>Juno checks one face locally when you choose to register or recognize someone. Photos are not saved.</string>

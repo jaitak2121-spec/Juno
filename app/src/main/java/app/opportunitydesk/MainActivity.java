@@ -92,6 +92,17 @@ public final class MainActivity extends Activity {
     private final Runnable syncTick = this::syncAccount;
     private boolean accountForeground;
     private boolean accountBusy;
+    private boolean watchingNetwork;
+    private final Runnable reconnect = () -> {
+        if (accountForeground && !isDestroyed()) syncAccount();
+    };
+    private final android.net.ConnectivityManager.NetworkCallback networkChanges =
+        new android.net.ConnectivityManager.NetworkCallback() {
+            @Override public void onAvailable(android.net.Network network) {
+                syncHandler.removeCallbacks(reconnect);
+                syncHandler.postDelayed(reconnect, 1500);
+            }
+        };
     private volatile int accountGeneration;
     private String accountStatus = "Ready to sync.";
     private String lastMacSessions = "";
@@ -148,6 +159,11 @@ public final class MainActivity extends Activity {
 
     @Override protected void onStop() {
         accountForeground = false;
+        if (watchingNetwork) {
+            getSystemService(android.net.ConnectivityManager.class).unregisterNetworkCallback(networkChanges);
+            watchingNetwork = false;
+        }
+        syncHandler.removeCallbacks(reconnect);
         syncHandler.removeCallbacks(syncTick);
         if (interruptSpeech != null) interruptSpeech.run();
         if (enrollmentDialog != null) enrollmentDialog.dismiss();
@@ -163,6 +179,12 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         accountForeground = true;
+        if (!watchingNetwork) {
+            try {
+                getSystemService(android.net.ConnectivityManager.class).registerDefaultNetworkCallback(networkChanges);
+                watchingNetwork = true;
+            } catch (RuntimeException unavailable) { /* Periodic sync remains available. */ }
+        }
         syncAccount();
         watchCalendar();
         if (tab == 0) render();
@@ -2276,7 +2298,7 @@ public final class MainActivity extends Activity {
                 } catch (Exception error) {
                     runOnUiThread(() -> {
                         if (isDestroyed() || generation != accountGeneration || !dialog.isShowing()) return;
-                        field.setError("Couldn’t reach your Mac. Check the pairing code and Wi-Fi.");
+                        field.setError("Couldn’t reach your Mac. Check the code and connect Tailscale for Away Mode or use your Mac’s Wi-Fi for local pairing.");
                         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);
                     });
                 }
@@ -2509,7 +2531,7 @@ public final class MainActivity extends Activity {
             String result;
             try {
                 var host = pairedHost();
-                var state = host.request(null);
+                var state = RemoteLink.check(() -> host.request(null));
                 String route = state.optBoolean("away") ? "Away Mode" : "Local network";
                 String power = state.optString("power", "");
                 int battery = state.optInt("battery", -1);
@@ -2537,7 +2559,7 @@ public final class MainActivity extends Activity {
         new Thread(() -> {
             try {
                 var host = awayRoute(PrivateSync.parse(ResearchClient.loadSecret(this, PrivateSync.SECRET)), ip);
-                var result = host.request(null);
+                var result = RemoteLink.check(() -> host.request(null));
                 if (!result.optBoolean("away")) throw new java.io.IOException();
                 boolean supportsJobs = result.optBoolean("desktopJobs");
                 String power = result.optString("power", "") + (result.has("battery") && !result.isNull("battery")
@@ -4507,13 +4529,45 @@ public final class MainActivity extends Activity {
         };
     }
 
+    private void checkScreenLink(String host) {
+        if (!isTailscaleMacAddress(host) || host.endsWith(".ts.net")) {
+            handoffMessage("Enter the Mac’s 100.x Tailscale IP to test Screen Sharing.");
+            return;
+        }
+        Toast.makeText(this, "Checking Screen Sharing…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            String status;
+            try {
+                boolean ready = RemoteLink.check(() -> RemoteLink.screenReady(host, 5900));
+                status = ready ? "Screen Sharing answered at " + host + ". Tap Control Mac to sign in with AVNC."
+                    : "The Mac answered without a VNC greeting. Check Screen Sharing under General → Sharing.";
+            } catch (Exception unavailable) {
+                status = "Screen Sharing didn’t answer at " + host + ". Check Tailscale on both devices and keep the Mac awake. If Check Mac connection works, check General → Sharing → Screen Sharing on the Mac.";
+            }
+            String message = status;
+            runOnUiThread(() -> {
+                if (!isDestroyed() && !isFinishing()) handoffMessage(message);
+            });
+        }, "juno-screen-check").start();
+    }
+
     private void showRemoteLaptop() {
         LinearLayout content = dialogBody();
         addText(content, "See your Mac screen and use its apps from your phone.", 16, INK, false);
         addText(content, "Connect both devices to the same Tailscale network and turn on Screen Sharing on your Mac.", 15, MUTED, false);
         var preferences = getPreferences(MODE_PRIVATE);
+        var sync = DeskData.prefs(this);
+        String away = sync.getString("awayHost", "");
+        String saved = preferences.getString("remoteMacTailscaleAddress", "");
         EditText address = field(content, "Mac’s Tailscale IP or full name",
-            preferences.getString("remoteMacTailscaleAddress", ""));
+            saved.isEmpty() ? away : saved);
+        if (!away.isEmpty() && !saved.isEmpty() && !away.equals(saved)) {
+            addText(content, "Screen control uses a different address than Mac jobs (" + away + ").", 15, MUTED, false);
+            addButton(content, "Use paired Mac for screen control", false, () -> {
+                address.setText(away);
+                preferences.edit().putString("remoteMacTailscaleAddress", away).apply();
+            });
+        }
         address.setSingleLine();
         address.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Remote laptop").setView(scroll(content))
@@ -4538,16 +4592,15 @@ public final class MainActivity extends Activity {
                     .setNegativeButton("Close", null).show();
             }
         });
+        addButton(content, "Check Screen Sharing", false, () -> checkScreenLink(value(address)));
         addButton(content, "Get AVNC on Google Play", false, this::openAvncStore);
         addButton(content, "Get Tailscale on Google Play", false, () -> launch(new Intent(Intent.ACTION_VIEW,
             Uri.parse("https://play.google.com/store/apps/details?id=com.tailscale.ipn"))));
-        if (!value(address).isEmpty()) addButton(content, "Forget Mac address", false, () -> {
+        if (!saved.isEmpty()) addButton(content, "Clear screen address override", false, () -> {
             preferences.edit().remove("remoteMacTailscaleAddress").apply();
-            address.setText("");
+            address.setText(away);
         });
         addText(content, "Away Mode", 18, INK, true);
-        var sync = DeskData.prefs(this);
-        String away = sync.getString("awayHost", "");
         addText(content, away.isEmpty() ? "Enable Away Mode on your Mac first. Enter its Tailscale IPv4 above to use your existing pairing over mobile data." :
             "Tailscale · " + away + " · " + accountStatus, 15, MUTED, false);
         if (sync.contains("privateSyncToken")) {
