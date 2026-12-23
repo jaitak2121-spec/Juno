@@ -125,6 +125,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
     private var rejectedCommand: String?
     private var pendingFocus: (DeskPlan.Project?, Date)?
     private var pendingTaskCompletion: (task: DeskPlan.Project, expires: Date)?
+    private var pendingClose: (app: NSRunningApplication, expires: Date, spoken: Bool)?
     private var pendingButtonPress: (app: NSRunningApplication, element: AXUIElement, label: String, expires: Date)?
     private var awaitingAppName = false
     private var projectLink: (URL, Date)?
@@ -416,6 +417,21 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
             do { try png.write(to: URL(fileURLWithPath: snapshot)) } catch { return false }
         }
         return true
+    }
+
+    func verifyCloseRouting() -> Bool {
+        // Exercise the actual speech and typed paths without quitting any application.
+        runTurn("Close Chrome")
+        let target = pendingClose?.app
+        guard !scanningImage, !screenCaptureAfterReply,
+              target?.bundleIdentifier == "com.google.Chrome" || reply.string.contains("running app") ||
+              reply.string.contains("more than one matching app") else { return false }
+        desktopCommandField.stringValue = "Cancel"
+        runTypedDesktopCommand()
+        guard pendingClose == nil else { return false }
+        desktopCommandField.stringValue = "Confirm close"
+        runTypedDesktopCommand()
+        return reply.string.contains("No current request") && target?.isTerminated != true
     }
 
     func verifyTaskCompletion() -> Bool {
@@ -1170,6 +1186,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         let command = DeskCommand.parse(words)
         desktopCommandField.stringValue = ""
         if command != .confirmButtonPress { pendingButtonPress = nil }
+        if command != .confirmClose { pendingClose = nil }
         if showRequestedView(words) { return }
         if handleMemory(words, aloud: false) { return }
         if let enable = GeminiAdvice.chatToggle(words) {
@@ -1183,12 +1200,12 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         switch command {
         case .pressButton(let label): previewButtonPress(label)
         case .confirmButtonPress: confirmButtonPress()
-        case .openApp, .scroll: handle(command)
+        case .openApp, .scroll, .closeApp, .confirmClose: handle(command)
         case .remember, .findNotes, .readNotes, .notes, .today, .week, .sharedPlan: handle(command)
         case .workload: setReply(workload().brief)
         case .scheduledJobs: showScheduledJobs()
         case .web(let query): askGemini(query, web: true, aloud: false)
-        case .cancel: setReply("Button press cancelled.")
+        case .cancel: setReply("Cancelled.")
         case .unknown where geminiChat: askGemini(words, aloud: false, chat: true)
         default: setReply("Try “What’s my plan?” or “Remember this: I study best after lunch.” Select Start chat to talk through an idea.")
         }
@@ -1807,7 +1824,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
             scanningImage = false
             showWindow()
             setPhase(.standby, "Screen recording permission needed")
-            setReply("Allow Juno under Privacy & Security → Screen & System Audio Recording, then try again. You can also use Scan image with a screenshot.")
+            setReply("macOS didn’t grant screen access to this copy of Juno. Check Privacy & Security → Screen & System Audio Recording. If Juno is already enabled, quit and reopen it. You can also use Scan image.")
             scheduleWake()
             return
         }
@@ -3125,6 +3142,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         voicePlanDraft = nil
         pendingCalendarEvent = nil
         screenCaptureAfterReply = false
+        pendingClose = nil
         backgroundVoice = false
         appOpeningRequest = nil
         interpretation?.cancel()
@@ -3194,7 +3212,21 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         runTurn(words)
     }
 
+    private func appCloseTargets(_ name: String) -> [NSRunningApplication] {
+        guard !name.isEmpty else { return [] }
+        let id = DeskCommand.appIDs[name]
+        return NSWorkspace.shared.runningApplications.filter { app in
+            guard app.activationPolicy == .regular, !app.isTerminated,
+                  app.processIdentifier != ProcessInfo.processInfo.processIdentifier,
+                  app.bundleIdentifier != "com.apple.finder" else { return false }
+            if let id { return app.bundleIdentifier == id }
+            return app.localizedName?.caseInsensitiveCompare(name) == .orderedSame
+        }
+    }
+
     private func runTurn(_ words: String) {
+        let command = DeskCommand.parse(words)
+        if command != .confirmClose { pendingClose = nil }
         setHeard(words)
         setPhase(.thinking, "Processing your request")
         if pendingCalendarEvent == nil, voicePlanDraft == nil, !capturingPlan,
@@ -3224,7 +3256,6 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
             }
             return
         }
-        let command = DeskCommand.parse(words)
         if awaitingAppName {
             awaitingAppName = false
             if command == .unknown, AppNavigation.application(named: words) != nil {
@@ -3384,6 +3415,9 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
             guard !Task.isCancelled, canContinueVoice else { return }
             interpretation = nil
             switch intent {
+            case .command(.screenPlan):
+                // Explicit screen requests are handled by runTurn before model inference.
+                say("If you want me to read your screen, say “Read my screen” or press Option P.")
             case .command(let command):
                 if context == .calendarConfirmation {
                     switch command {
@@ -3826,6 +3860,28 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
             guard let (url, until) = projectLink, until > Date() else { say("Ask me to continue a saved project first."); return }
             stop("Microphone off · opening project")
             NSWorkspace.shared.open(url)
+        case .closeApp(let name):
+            let matches = appCloseTargets(name)
+            guard matches.count == 1, let app = matches.first else {
+                let message = matches.isEmpty ? "I couldn’t find a running app with that exact name. Try “Close Google Chrome”." :
+                    "There’s more than one matching app. Please quit the one you want directly."
+                if active { say(message) } else { setReply(message) }
+                return
+            }
+            pendingClose = (app, Date().addingTimeInterval(30), active)
+            let message = "Quit \(app.localizedName ?? name) and close all its windows? \(active ? "Say" : "Type") “Confirm close” or “Cancel”."
+            if active { say(message) } else { setReply(message) }
+        case .confirmClose:
+            let request = pendingClose
+            pendingClose = nil
+            let message: String
+            if let request, request.expires > Date(), request.spoken == active, !request.app.isTerminated {
+                let name = request.app.localizedName ?? "the app"
+                message = request.app.terminate() ? "Asked \(name) to quit. Check for any save prompts." : "\(name) declined the quit request."
+            } else {
+                message = "No current request to close an app."
+            }
+            if active { say(message) } else { setReply(message) }
         case .openApp(let name):
             guard !name.isEmpty else {
                 awaitingAppName = active
@@ -4223,6 +4279,11 @@ enum DeskAssistantApp {
             precondition(DeskCommand.parse("Undo completion") == .undoTaskCompletion)
             precondition(DeskCommand.parse("Juno, open the Calculator app.") == .openApp("calculator"))
             precondition(DeskCommand.parse("Please launch the app Safari.") == .openApp("safari"))
+            precondition(DeskCommand.parse("Close chrome") == .closeApp("chrome"))
+            precondition(DeskCommand.parse("Juno, could you please quit Google Chrome?") == .closeApp("google chrome"))
+            precondition(DeskCommand.parse("Close the Calculator app, please.") == .closeApp("calculator"))
+            precondition(DeskCommand.parse("Don't close Chrome") == .unknown)
+            precondition(DeskCommand.parse("Confirm close.") == .confirmClose)
             precondition(DeskCommand.parse("Open the app") == .openApp(""))
             precondition(DeskCommand.parse("Click the Show Details button.") == .pressButton("Show Details"))
             precondition(DeskCommand.parse("Show the side bar button") == .pressButton("Show Sidebar"))
@@ -4500,7 +4561,7 @@ enum DeskAssistantApp {
             defer { settings.removePersistentDomain(forName: suite) }
             settings.set(true, forKey: "quietReplies")
             let delegate = DeskAssistant(settings: settings)
-            precondition(delegate.verifyWindow() && delegate.verifyTaskCompletion())
+            precondition(delegate.verifyWindow() && delegate.verifyCloseRouting() && delegate.verifyTaskCompletion())
             precondition(delegate.verifyScheduledJobs())
             print("Mac task completion, priority, undo and scheduled-job checks passed.")
             return

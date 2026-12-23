@@ -18,6 +18,7 @@ enum DeskCommand: Equatable {
         }
     }
     case focus(Bool), finishFocus, confirmFocus, retryLog, resume(String), openProject
+    case closeApp(String), confirmClose
     case openApp(String), folder(String), web(String), remember(String), findNotes(String), readNotes(String), timer(Int), shortcut(String), unknown
 
     static func withoutGreeting(_ words: String) -> String {
@@ -96,6 +97,18 @@ enum DeskCommand: Equatable {
         let text = withoutGreeting(input)
         let lower = text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
             .trimmingCharacters(in: CharacterSet(charactersIn: ".!?।"))
+        if ["confirm close", "yes close it", "yes, close it", "confirm quit"].contains(lower) {
+            return .confirmClose
+        }
+        let closing = #"^(?:(?:can|could|would) you )?(?:please )?(?:close|quit)\s+"#
+        if let prefix = lower.range(of: closing, options: .regularExpression) {
+            let name = String(lower[prefix.upperBound...])
+                .replacingOccurrences(of: #",?\s+please$"#, with: "", options: .regularExpression)
+                .replacingOccurrences(of: #"^(?:the )?(?:application |app )?|\s+(?:app|application)$"#,
+                                      with: "", options: .regularExpression)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return .closeApp(name)
+        }
         let captureRequested = lower.range(of: #"\b(?:read|see|look at|check|scan|capture)\b"#, options: .regularExpression) != nil
         let negative = lower.range(of: #"\b(?:don['’]t|do not|never|without)\b"#, options: .regularExpression) != nil
         if captureRequested && !negative &&
