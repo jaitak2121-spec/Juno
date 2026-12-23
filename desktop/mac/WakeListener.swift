@@ -4,7 +4,7 @@ import Speech
 
 @MainActor
 final class WakeListener {
-    private let audio = AVAudioEngine()
+    private var audio: AVAudioEngine?
     private var recognizer: SFSpeechRecognizer?
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
@@ -68,6 +68,7 @@ final class WakeListener {
             restart(after: 10)
             return
         }
+        let audio = AVAudioEngine()
         let input = audio.inputNode
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else {
@@ -80,10 +81,15 @@ final class WakeListener {
         request.shouldReportPartialResults = true
         request.contextualStrings = interruptOnly ? ["Juno", "Wait"] : ["Juno", "Hey Juno", "जूनो", "जुनो"]
         let id = UUID()
+        guard JunoInstallTap(input, 2048, { buffer, _ in request.append(buffer) }) else {
+            onStatus("Wake microphone changed · retrying")
+            restart(after: 5)
+            return
+        }
+        self.audio = audio
         self.recognizer = recognizer
         self.request = request
         listeningID = id
-        input.installTap(onBus: 0, bufferSize: 2048, format: format) { buffer, _ in request.append(buffer) }
         audio.prepare()
         do {
             try audio.start()
@@ -124,11 +130,12 @@ final class WakeListener {
 
     private func endCapture() {
         listeningID = nil
-        if audio.isRunning { audio.stop() }
+        if let audio, audio.isRunning { audio.stop() }
         if let request {
-            audio.inputNode.removeTap(onBus: 0)
+            audio?.inputNode.removeTap(onBus: 0)
             request.endAudio()
         }
+        audio = nil
         request = nil
         task?.cancel()
         task = nil

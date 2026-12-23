@@ -74,7 +74,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
     }
 
     private let settings: UserDefaults
-    private let audio = AVAudioEngine()
+    private var audio = AVAudioEngine()
     private let speaker = AVSpeechSynthesizer()
     private let bilingual = BilingualVoice()
     private var utteranceID: ObjectIdentifier?
@@ -2989,6 +2989,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         guard offline || (!anyVoice && !temporarySession && !localVoice && settings.bool(forKey: "appleSpeechAllowed")) else {
             stop("Offline speech is unavailable for this language. Try another language or check your Mac’s speech settings."); return
         }
+        audio = AVAudioEngine()
         let input = audio.inputNode
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0 && format.channelCount > 0 else { stop("No microphone input is available."); return }
@@ -3004,7 +3005,9 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
             let id = UUID()
             turnID = id
             voiceCapture = capture
-            input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in capture.append(buffer) }
+            guard JunoInstallTap(input, 1024, { buffer, _ in capture.append(buffer) }) else {
+                stop("Microphone changed. Retry the sample."); return
+            }
             installedTap = true
             audio.prepare()
             do { try audio.start() } catch { stop("Could not start the microphone."); return }
@@ -3047,10 +3050,10 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         transcript = ""
         let capture = !voiceTest && (!temporarySession || OwnerVoice.hasGuestProfiles) && !anyVoice && localVoice ? VoiceCapture(rate: format.sampleRate) : nil
         voiceCapture = capture
-        input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+        guard JunoInstallTap(input, 1024, { buffer, _ in
             capture?.append(buffer)
             request.append(buffer)
-        }
+        }) else { stop("Microphone changed. Try speaking again."); return }
         installedTap = true
         audio.prepare()
         do { try audio.start() } catch { stop("Could not start the microphone."); return }
