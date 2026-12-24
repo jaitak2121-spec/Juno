@@ -10,6 +10,14 @@ import UniformTypeIdentifiers
 import WebKit
 
 enum LoginWake {
+    static func setMainLogin(_ enabled: Bool) throws {
+        let service = SMAppService.mainApp
+        switch (enabled, service.status) {
+        case (true, .enabled), (true, .requiresApproval), (false, .notRegistered): return
+        case (true, _): try service.register()
+        case (false, _): try service.unregister()
+        }
+    }
     static let id = "app.opportunitydesk.voice.wake"
     static var service: SMAppService { SMAppService.loginItem(identifier: id) }
     static var registered: Bool { service.status == .enabled || service.status == .requiresApproval }
@@ -1544,8 +1552,7 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
         guard choice != .alertSecondButtonReturn else { return }
         if choice == .alertFirstButtonReturn { setAway(!awayEnabled) }
         do {
-            if login.state == .on && !registered { try SMAppService.mainApp.register() }
-            if login.state == .off && registered { try SMAppService.mainApp.unregister() }
+            try LoginWake.setMainLogin(login.state == .on)
             if SMAppService.mainApp.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
         } catch { NSAlert(error: error).runModal() }
         if awayEnabled {
@@ -4212,6 +4219,25 @@ final class DeskAssistant: NSObject, NSApplicationDelegate, NSWindowDelegate, AV
 @main
 enum DeskAssistantApp {
     @MainActor static func main() {
+        if CommandLine.arguments.count == 2,
+           let option = CommandLine.arguments.last,
+           ["--enable-main-login", "--disable-main-login"].contains(option) {
+            let enable = option == "--enable-main-login"
+            do {
+                try LoginWake.setMainLogin(enable)
+                let state = SMAppService.mainApp.status
+                if state == .requiresApproval {
+                    print("Approve Juno in System Settings → General → Login Items & Extensions.")
+                    exit(EXIT_FAILURE)
+                }
+                guard state == (enable ? .enabled : .notRegistered) else {
+                    print("Unexpected login status", state.rawValue)
+                    exit(EXIT_FAILURE)
+                }
+                print(enable ? "Start Juno at login enabled" : "Start Juno at login disabled")
+            } catch { print("Main login registration failed", error); exit(EXIT_FAILURE) }
+            return
+        }
         if let option = CommandLine.arguments.dropFirst().first,
            ["--enable-login-listener", "--listener-status", "--disable-login-listener"].contains(option) {
             do {
